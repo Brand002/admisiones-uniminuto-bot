@@ -60,7 +60,7 @@ function Configurar {
     $h = LeerEnv
     Pedir $h 'GEMINI_API_KEY' 'API key de Gemini (aistudio.google.com > Claves de API > copiar).' -Secreto
     Pedir $h 'NGROK_AUTHTOKEN' 'Authtoken de ngrok (dashboard.ngrok.com > Your Authtoken > copiar).' -Secreto
-    Pedir $h 'NGROK_DOMAIN' 'Dominio fijo de ngrok, ej: algo-algo.ngrok-free.app (dashboard.ngrok.com > Domains).'
+    Pedir $h 'NGROK_DOMAIN' 'Dominio fijo de ngrok, ej: algo-algo.ngrok-free.dev (dashboard.ngrok.com > Domains).'
     Pedir $h 'WHATSAPP_TOKEN' 'Token permanente de WhatsApp (Meta > Usuarios del sistema > Generar token).' -Secreto -Opcional
     Pedir $h 'WHATSAPP_APP_SECRET' 'Clave secreta de la app de Meta (Configuracion de la app > Basica).' -Secreto -Opcional
     Pedir $h 'WHATSAPP_PHONE_NUMBER_ID' 'Identificador de numero de telefono principal (Meta > WhatsApp > Configuracion de la API).' -Opcional
