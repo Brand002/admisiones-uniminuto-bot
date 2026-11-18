@@ -9,6 +9,17 @@ Aspirante ─WhatsApp─▶ Meta ─webhook─▶ FastAPI (Render) ─▶ Gemini
                                  Postgres (Neon)   Panel web de asesores (/panel)
 ```
 
+## Versión local (un PC enciende el bot) — Windows
+
+1. Doble clic en **`INICIAR_BOT.bat`**. La primera vez instala Python, las dependencias y ngrok, y pide las claves
+   (Gemini, authtoken de ngrok y, cuando exista, el token de WhatsApp). Para cambiarlas después: **`CONFIGURAR_CLAVES.bat`**.
+2. Deja la ventana abierta. Muestra la dirección del panel para los asesores (`https://<dominio>.ngrok-free.dev`) y la URL del webhook para Meta.
+3. Mientras la ventana esté abierta, el PC no se suspende. Si se cae el internet, el túnel se reconecta solo.
+4. Los datos quedan en `local.db` dentro de la carpeta: haz copia de ese archivo de vez en cuando.
+5. Si el bot está apagado, WhatsApp reintenta entregar los mensajes hasta 7 días; al encenderlo, la IA responde con una disculpa por la demora.
+
+Dos líneas de WhatsApp: cada aspirante recibe respuesta por la misma línea a la que escribió, y en el panel se ve la línea de cada chat.
+
 ## Cómo funciona
 
 | Situación | Qué pasa |
