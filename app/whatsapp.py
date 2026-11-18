@@ -55,8 +55,14 @@ def dividir(texto: str, limite: int = LIMITE_CARACTERES) -> list[str]:
     return partes
 
 
-async def enviar_texto(cliente: httpx.AsyncClient, para: str, texto: str) -> str | None:
-    """Envía el texto. Devuelve None si salió bien o una descripción del error."""
+def _linea(linea_id: str | None) -> str:
+    return linea_id or config.WHATSAPP_PHONE_NUMBER_ID
+
+
+async def enviar_texto(cliente: httpx.AsyncClient, para: str, texto: str, linea_id: str | None = None) -> str | None:
+    """Envía el texto desde la línea indicada. Devuelve None si salió bien o el error."""
+    if not _linea(linea_id):
+        return "No hay línea de WhatsApp configurada"
     error = None
     for parte in dividir(formatear_para_whatsapp(texto)):
         payload = {
@@ -64,7 +70,7 @@ async def enviar_texto(cliente: httpx.AsyncClient, para: str, texto: str) -> str
             "type": "text", "text": {"preview_url": True, "body": parte},
         }
         try:
-            r = await cliente.post(f"{_base()}/{config.WHATSAPP_PHONE_NUMBER_ID}/messages",
+            r = await cliente.post(f"{_base()}/{_linea(linea_id)}/messages",
                                    headers=_headers(), json=payload, timeout=20)
         except httpx.HTTPError as e:
             error = f"Sin conexión con WhatsApp: {e}"
@@ -96,12 +102,13 @@ async def descargar_media(cliente: httpx.AsyncClient, media_id: str) -> tuple[by
         return None
 
 
-async def marcar_leido(cliente: httpx.AsyncClient, msg_id: str, escribiendo: bool = True) -> None:
+async def marcar_leido(cliente: httpx.AsyncClient, msg_id: str, escribiendo: bool = True,
+                       linea_id: str | None = None) -> None:
     payload = {"messaging_product": "whatsapp", "status": "read", "message_id": msg_id}
     if escribiendo:
         payload["typing_indicator"] = {"type": "text"}
     try:
-        await cliente.post(f"{_base()}/{config.WHATSAPP_PHONE_NUMBER_ID}/messages",
+        await cliente.post(f"{_base()}/{_linea(linea_id)}/messages",
                            headers=_headers(), json=payload, timeout=10)
     except httpx.HTTPError as e:
         log.warning("No se pudo marcar como leído: %s", e)

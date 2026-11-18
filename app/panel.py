@@ -30,6 +30,7 @@ def _conv_json(c: Conversacion, ultimo: Mensaje | None = None) -> dict:
     ventana = bool(ultimo_usuario and ahora() - ultimo_usuario < timedelta(hours=24)) or c.es_simulada
     return {
         "id": c.id, "telefono": c.telefono, "nombre": c.nombre, "modo": c.modo,
+        "linea": c.linea_numero,
         "necesita_asesor": c.necesita_asesor, "motivo": c.motivo, "solicitado_en": _iso(c.solicitado_en),
         "asesor": {"id": c.asesor.id, "nombre": c.asesor.nombre} if c.asesor else None,
         "ultima_actividad": _iso(c.ultima_actividad), "no_leidos": c.no_leidos,
@@ -312,8 +313,9 @@ class Simulacion(BaseModel):
 def simular(datos: Simulacion, request: Request, tareas: BackgroundTasks,
             a: Asesor = Depends(auth.asesor_actual)):
     telefono = f"prueba-{a.id}-{re.sub(r'[^a-zA-Z0-9]', '', datos.sesion) or '1'}"
-    tareas.add_task(bot.procesar_entrante, request.app.state.http, telefono, f"Prueba de {a.nombre}",
-                    f"sim-{secrets.token_hex(8)}", "text", datos.texto.strip(), None, True)
+    tareas.add_task(bot.procesar_entrante, request.app.state.http, bot.Entrante(
+        telefono=telefono, tipo="text", texto=datos.texto.strip(), nombre=f"Prueba de {a.nombre}",
+        wa_id=f"sim-{secrets.token_hex(8)}", linea_id="prueba", simulada=True))
     return {"telefono": telefono}
 
 
@@ -322,7 +324,8 @@ def ver_simulacion(telefono: str, a: Asesor = Depends(auth.asesor_actual)):
     if not telefono.startswith(f"prueba-{a.id}-"):
         raise HTTPException(403, "Solo puedes ver tus propias pruebas")
     with SessionLocal() as s:
-        c = s.scalar(select(Conversacion).where(Conversacion.telefono == telefono))
+        c = s.scalar(select(Conversacion).where(Conversacion.telefono == telefono,
+                                                   Conversacion.linea_id == "prueba"))
         if not c:
             return {"conversacion": None, "mensajes": []}
         msgs = s.scalars(select(Mensaje).where(Mensaje.conversacion_id == c.id,
@@ -335,7 +338,8 @@ def borrar_simulacion(telefono: str, a: Asesor = Depends(auth.asesor_actual)):
     if not telefono.startswith(f"prueba-{a.id}-"):
         raise HTTPException(403, "Solo puedes borrar tus propias pruebas")
     with SessionLocal() as s:
-        c = s.scalar(select(Conversacion).where(Conversacion.telefono == telefono))
+        c = s.scalar(select(Conversacion).where(Conversacion.telefono == telefono,
+                                                   Conversacion.linea_id == "prueba"))
         if c:
             for m in s.scalars(select(Mensaje).where(Mensaje.conversacion_id == c.id)).unique():
                 s.delete(m)

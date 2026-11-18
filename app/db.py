@@ -1,8 +1,8 @@
 """Modelos y conexión a la base de datos (Postgres en la nube, SQLite en local)."""
 from datetime import datetime, timezone
 
-from sqlalchemy import (Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine,
-                        select)
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint,
+                        create_engine, select)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 from app import config
@@ -31,8 +31,12 @@ class Asesor(Base):
 
 class Conversacion(Base):
     __tablename__ = "conversaciones"
+    __table_args__ = (UniqueConstraint("telefono", "linea_id", name="uq_telefono_linea"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    telefono: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    telefono: Mapped[str] = mapped_column(String(40), index=True)
+    # Línea de WhatsApp del bot por la que escribió (phone_number_id de Meta) y su número visible
+    linea_id: Mapped[str] = mapped_column(String(40), default="")
+    linea_numero: Mapped[str | None] = mapped_column(String(40), nullable=True)
     nombre: Mapped[str | None] = mapped_column(String(160), nullable=True)
     # bot: responde la IA | humano: la atiende un asesor y la IA calla
     modo: Mapped[str] = mapped_column(String(10), default="bot")
@@ -59,6 +63,7 @@ class Mensaje(Base):
     asesor_id: Mapped[int | None] = mapped_column(ForeignKey("asesores.id"), nullable=True)
     wa_id: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
     error_envio: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    enviado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # hora real en WhatsApp
     creado: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, index=True)
 
     conversacion: Mapped[Conversacion] = relationship(back_populates="mensajes")

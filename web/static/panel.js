@@ -36,6 +36,7 @@ function haceCuanto(iso) {
 }
 const iniciales = (c) => (c.nombre || c.telefono).split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
 const telefonoBonito = (t) => t.startsWith('prueba-') ? 'Conversación de prueba' : '+' + t;
+const lineaBonita = (l) => l ? 'Línea ' + (l.startsWith('57') && l.length === 12 ? l.slice(2) : l) : '';
 
 /* ---------- alertas ---------- */
 let audioCtx;
@@ -128,7 +129,7 @@ async function cargarBandeja() {
       <div class="avatar">${esc(iniciales(cv))}</div>
       <div style="min-width:0"><div class="nombre">${esc(cv.nombre || telefonoBonito(cv.telefono))}</div>
         <div class="previa">${alerta ? '🔔 ' + esc(cv.motivo || '') : esc(previa)}</div></div>
-      <div class="meta"><span>${haceCuanto(cv.ultima_actividad)}</span><div>${badge}</div>${noLeidos}</div>
+      <div class="meta"><span>${haceCuanto(cv.ultima_actividad)}</span>${cv.linea ? `<span class="linea">${esc(lineaBonita(cv.linea))}</span>` : ''}<div>${badge}</div>${noLeidos}</div>
     </div>`;
   }).join('');
   items.querySelectorAll('.item').forEach((el) => el.addEventListener('click', () => abrirChat(+el.dataset.id)));
@@ -171,8 +172,8 @@ function pintarCabecera(c) {
   const mio = c.modo === 'humano' && c.asesor?.id === estado.yo.id;
   $('#c-avatar').textContent = iniciales(c);
   $('#c-nombre').textContent = c.nombre || telefonoBonito(c.telefono);
-  $('#c-sub').textContent = (c.nombre ? telefonoBonito(c.telefono) + ' · ' : '') +
-    (c.modo === 'humano' ? `Atiende: ${mio ? 'tú' : c.asesor?.nombre}` : 'Atiende: IA');
+  $('#c-sub').textContent = [c.nombre ? telefonoBonito(c.telefono) : '', lineaBonita(c.linea),
+    c.modo === 'humano' ? `Atiende: ${mio ? 'tú' : c.asesor?.nombre}` : 'Atiende: IA'].filter(Boolean).join(' · ');
 
   const acc = [];
   if (c.modo === 'bot') acc.push('<button class="btn primario" data-a="tomar">Tomar chat</button>');

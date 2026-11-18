@@ -17,14 +17,17 @@ from app.db import Base, engine  # noqa: E402
 NUM = "573001112233"
 
 
-def payload(texto="Hola, qué carreras tienen?", msg_id="wamid.1", numero=NUM, tipo="text"):
-    msg = {"from": numero, "id": msg_id, "timestamp": "1", "type": tipo}
+def payload(texto="Hola, qué carreras tienen?", msg_id="wamid.1", numero=NUM, tipo="text",
+            linea="LINEA1", ts=None):
+    import time
+    msg = {"from": numero, "id": msg_id, "timestamp": str(int(ts or time.time())), "type": tipo}
     if tipo == "text":
         msg["text"] = {"body": texto}
     elif tipo == "image":
         msg["image"] = {"id": "img1"}
     return {"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {
         "messaging_product": "whatsapp",
+        "metadata": {"phone_number_id": linea, "display_phone_number": "573167429459" if linea == "LINEA1" else "573173654916"},
         "contacts": [{"wa_id": numero, "profile": {"name": "Laura"}}],
         "messages": [msg],
     }}]}]}
@@ -33,10 +36,11 @@ def payload(texto="Hola, qué carreras tienen?", msg_id="wamid.1", numero=NUM, t
 @pytest.fixture
 def e(monkeypatch):
     Base.metadata.drop_all(engine)
-    enviados, llamadas = [], []
+    enviados, llamadas, lineas = [], [], []
 
-    async def fake_enviar(_c, para, texto):
+    async def fake_enviar(_c, para, texto, linea_id=None):
         enviados.append((para, texto))
+        lineas.append(linea_id)
         return None
 
     async def fake_leido(*_a, **_k):
@@ -54,7 +58,7 @@ def e(monkeypatch):
     monkeypatch.setattr(config, "WHATSAPP_VERIFY_TOKEN", "secreto")
     monkeypatch.setattr(config, "WHATSAPP_APP_SECRET", "")
     with TestClient(main.app) as c:
-        c.enviados, c.llamadas = enviados, llamadas
+        c.enviados, c.llamadas, c.lineas = enviados, llamadas, lineas
         yield c
 
 
@@ -190,6 +194,32 @@ def test_simulador(e):
     assert [m["origen"] for m in d["mensajes"]] == ["usuario", "bot"]
     assert not e.enviados                       # no sale por WhatsApp
     assert e.delete(f"/api/simular/{r['telefono']}").json()["ok"]
+
+
+# ---------- dos líneas y mensajes atrasados ----------
+def test_dos_lineas_conversaciones_separadas(e):
+    crear_y_entrar(e)
+    e.post("/webhook", json=payload("hola", "l1", linea="LINEA1"))
+    e.post("/webhook", json=payload("hola", "l2", linea="LINEA2"))
+    assert e.lineas == ["LINEA1", "LINEA2"]           # responde por la misma línea
+    convs = e.get("/api/bandeja").json()["conversaciones"]
+    assert sorted(c["linea"] for c in convs) == ["573167429459", "573173654916"]
+
+
+def test_mensaje_atrasado_pide_disculpa(e):
+    import time
+    e.post("/webhook", json=payload("hola", "viejo", ts=time.time() - 3600))
+    assert "Nota del sistema" in e.llamadas[-1]["texto"] and "disculp" in e.llamadas[-1]["texto"]
+    e.post("/webhook", json=payload("y?", "nuevo"))
+    assert "Nota del sistema" not in e.llamadas[-1]["texto"]
+
+
+def test_ventana_24h_usa_hora_real(e):
+    import time
+    crear_y_entrar(e)
+    e.post("/webhook", json=payload("hola", "v1", ts=time.time() - 26 * 3600))
+    conv = e.get("/api/bandeja").json()["conversaciones"][0]
+    assert conv["ventana_24h"] is False
 
 
 # ---------- utilidades ----------

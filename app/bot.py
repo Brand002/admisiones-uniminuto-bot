@@ -1,7 +1,9 @@
 """Flujo de cada mensaje entrante: guardar, decidir si responde la IA o un asesor, y enviar."""
 import asyncio
 import logging
-from datetime import timedelta
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import select
@@ -12,6 +14,9 @@ from app.db import (Conversacion, Mensaje, SessionLocal, ahora, asesores_en_turn
 
 log = logging.getLogger("bot")
 _locks: dict[str, asyncio.Lock] = {}
+_en_espera: dict[str, int] = defaultdict(int)   # mensajes de la misma persona esperando turno
+
+MINUTOS_ATRASO = 3   # si llega con más retraso que esto, la IA se disculpa por la demora
 
 TEXTO_NO_SOPORTADO = (
     "¡Lo recibí! 🙌 Por ahora solo puedo leer mensajes de texto y notas de voz. "
@@ -19,12 +24,26 @@ TEXTO_NO_SOPORTADO = (
 )
 
 
-def _historial(s, conv: Conversacion, excluir_id: int) -> list[dict]:
+@dataclass
+class Entrante:
+    telefono: str
+    tipo: str
+    texto: str | None = None
+    nombre: str | None = None
+    wa_id: str | None = None
+    media_id: str | None = None
+    linea_id: str = ""              # phone_number_id de la línea del bot que recibió el mensaje
+    linea_numero: str | None = None  # número visible de esa línea
+    enviado_en: datetime | None = None
+    simulada: bool = False
+
+
+def _historial(s, conv: Conversacion, hasta_id: int) -> list[dict]:
     filas = s.scalars(
-        select(Mensaje).where(Mensaje.conversacion_id == conv.id, Mensaje.id != excluir_id,
+        select(Mensaje).where(Mensaje.conversacion_id == conv.id, Mensaje.id < hasta_id,
                               Mensaje.origen != "sistema")
         .order_by(Mensaje.id.desc()).limit(config.MENSAJES_CONTEXTO)
-    ).all()
+    ).unique().all()
     hist = []
     for m in reversed(filas):
         if m.origen == "usuario":
@@ -44,40 +63,51 @@ def registrar_sistema(s, conv: Conversacion, texto: str) -> None:
 async def enviar(http: httpx.AsyncClient, conv: Conversacion, texto: str) -> str | None:
     if conv.es_simulada:
         return None
-    return await whatsapp.enviar_texto(http, conv.telefono, texto)
+    return await whatsapp.enviar_texto(http, conv.telefono, texto, conv.linea_id or None)
 
 
-async def procesar_entrante(http: httpx.AsyncClient, telefono: str, nombre: str | None, wa_msg_id: str | None,
-                            tipo: str, texto: str | None = None, media_id: str | None = None,
-                            simulada: bool = False) -> None:
-    lock = _locks.setdefault(telefono, asyncio.Lock())
-    async with lock:  # mensajes seguidos de la misma persona se atienden en orden
-        try:
-            await _procesar(http, telefono, nombre, wa_msg_id, tipo, texto, media_id, simulada)
-        except Exception:
-            log.exception("Error procesando mensaje de %s", telefono)
+async def procesar_entrante(http: httpx.AsyncClient, e: Entrante) -> None:
+    clave = f"{e.linea_id}:{e.telefono}"
+    _en_espera[clave] += 1
+    lock = _locks.setdefault(clave, asyncio.Lock())
+    try:
+        async with lock:  # mensajes seguidos de la misma persona se atienden en orden
+            _en_espera[clave] -= 1
+            try:
+                await _procesar(http, e, otros_esperando=_en_espera[clave] > 0)
+            except Exception:
+                log.exception("Error procesando mensaje de %s", e.telefono)
+    finally:
+        if _en_espera[clave] <= 0:
+            _en_espera.pop(clave, None)
 
 
-async def _procesar(http, telefono, nombre, wa_msg_id, tipo, texto, media_id, simulada):
-    # 1) Duplicados: Meta a veces reenvía el mismo webhook
-    if wa_msg_id:
+async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool) -> None:
+    # 1) Duplicados: Meta reenvía el mismo webhook si no respondimos a tiempo
+    if e.wa_id:
         with SessionLocal() as s:
-            if s.scalar(select(Mensaje.id).where(Mensaje.wa_id == wa_msg_id)):
+            if s.scalar(select(Mensaje.id).where(Mensaje.wa_id == e.wa_id)):
                 return
 
-    # 2) Audio -> texto (para que el asesor también lo lea)
-    if tipo == "audio" and media_id and not simulada:
-        descargado = await whatsapp.descargar_media(http, media_id)
+    texto = e.texto
+    if e.tipo == "audio" and e.media_id and not e.simulada:
+        descargado = await whatsapp.descargar_media(http, e.media_id)
         texto = await ia.transcribir(*descargado) if descargado else "🎤 (no se pudo descargar el audio)"
 
+    enviado = utc(e.enviado_en) or ahora()
     with SessionLocal() as s:
-        conv = s.scalar(select(Conversacion).where(Conversacion.telefono == telefono))
+        conv = s.scalar(select(Conversacion).where(Conversacion.telefono == e.telefono,
+                                                   Conversacion.linea_id == e.linea_id))
         if not conv:
-            conv = Conversacion(telefono=telefono, nombre=nombre, es_simulada=simulada)
+            conv = Conversacion(telefono=e.telefono, nombre=e.nombre, es_simulada=e.simulada,
+                                linea_id=e.linea_id, linea_numero=e.linea_numero)
             s.add(conv)
             s.flush()
-        elif nombre and not conv.nombre:
-            conv.nombre = nombre
+        else:
+            if e.nombre and not conv.nombre:
+                conv.nombre = e.nombre
+            if e.linea_numero:
+                conv.linea_numero = e.linea_numero
 
         # Si un asesor tomó el chat y lo dejó abandonado, vuelve la IA
         if conv.modo == "humano":
@@ -86,39 +116,54 @@ async def _procesar(http, telefono, nombre, wa_msg_id, tipo, texto, media_id, si
                 conv.modo, conv.asesor_id = "bot", None
                 registrar_sistema(s, conv, "El chat volvió a la IA por inactividad del asesor.")
 
-        entrada = Mensaje(conversacion_id=conv.id, origen="usuario", wa_id=wa_msg_id,
-                          texto=texto or f"({tipo} no soportado)")
+        entrada = Mensaje(conversacion_id=conv.id, origen="usuario", wa_id=e.wa_id,
+                          texto=texto or f"({e.tipo} no soportado)", enviado_en=enviado)
         s.add(entrada)
-        conv.ultimo_msg_usuario = conv.ultima_actividad = ahora()
+        previo = utc(conv.ultimo_msg_usuario)
+        conv.ultimo_msg_usuario = max(previo, enviado) if previo else enviado  # ventana de 24 h real
+        conv.ultima_actividad = ahora()
         conv.no_leidos += 1
         s.commit()
 
-        modo = conv.modo
-        if modo == "bot" and texto:
-            historial = _historial(s, conv, entrada.id)
+        modo, conv_id, entrada_id = conv.modo, conv.id, entrada.id
+        if modo == "bot" and texto and not otros_esperando:
+            historial = _historial(s, conv, entrada_id)
             conocimiento = obtener_ajuste(s, "conocimiento")
             hay_asesores = asesores_en_turno(s) > 0
             ya_solicitado = conv.necesita_asesor
-        conv_id = conv.id
 
-    # 3) Con asesor: la IA no responde, el asesor lo ve en el panel
+    # 2) Con asesor: la IA no responde; el asesor lo ve en el panel
     if modo == "humano":
-        if wa_msg_id and not simulada:
-            await whatsapp.marcar_leido(http, wa_msg_id, escribiendo=False)
+        if e.wa_id and not e.simulada:
+            await whatsapp.marcar_leido(http, e.wa_id, escribiendo=False, linea_id=e.linea_id or None)
         return
 
-    if wa_msg_id and not simulada:
-        await whatsapp.marcar_leido(http, wa_msg_id)
+    # 3) Si la persona mandó varios mensajes seguidos (o llegaron juntos tras una caída),
+    #    respondemos una sola vez al último, que ya incluye todo lo anterior en el historial.
+    if otros_esperando and texto:
+        return
+
+    if e.wa_id and not e.simulada:
+        await whatsapp.marcar_leido(http, e.wa_id, linea_id=e.linea_id or None)
 
     if not texto:
         respuesta = ia.Respuesta(TEXTO_NO_SOPORTADO)
     else:
-        respuesta = await ia.responder(historial, conocimiento, hay_asesores, ya_solicitado, texto)
+        atraso = ahora() - enviado
+        texto_ia = texto
+        if atraso > timedelta(minutes=MINUTOS_ATRASO):
+            minutos = int(atraso.total_seconds() // 60)
+            hace = f"{minutos} minutos" if minutos < 120 else f"{minutos // 60} horas"
+            texto_ia = (f"{texto}\n\n[Nota del sistema, no la menciones literalmente: este y los mensajes "
+                        f"anteriores sin respuesta se enviaron hace unos {hace} y no se respondieron por una falla "
+                        f"técnica. Empieza disculpándote brevemente por la demora y responde todo lo pendiente "
+                        f"en un solo mensaje.]")
+        respuesta = await ia.responder(historial, conocimiento, hay_asesores, ya_solicitado, texto_ia)
 
     # 4) Guardar respuesta y, si aplica, la solicitud de asesor
     with SessionLocal() as s:
         conv = s.get(Conversacion, conv_id)
-        if conv.modo == "humano":   # un asesor lo tomó mientras la IA pensaba: no enviamos
+        if conv.modo == "humano":   # un asesor lo tomó mientras la IA pensaba
             return
         salida = Mensaje(conversacion_id=conv.id, origen="bot", texto=respuesta.texto)
         s.add(salida)
@@ -133,3 +178,10 @@ async def _procesar(http, telefono, nombre, wa_msg_id, tipo, texto, media_id, si
         if error:
             salida.error_envio = error
             s.commit()
+
+
+def desde_timestamp(ts: str | None) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(int(ts), tz=timezone.utc) if ts else None
+    except (TypeError, ValueError):
+        return None

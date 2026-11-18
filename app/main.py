@@ -105,6 +105,7 @@ async def recibir(request: Request, tareas: BackgroundTasks):
     for entry in datos.get("entry", []):
         for change in entry.get("changes", []):
             valor = change.get("value", {})
+            meta = valor.get("metadata", {})
             nombres = {c.get("wa_id"): c.get("profile", {}).get("name") for c in valor.get("contacts", [])}
             for msg in valor.get("messages", []):
                 tipo = msg.get("type")
@@ -118,6 +119,10 @@ async def recibir(request: Request, tareas: BackgroundTasks):
                     texto = msg.get("button", {}).get("text")
                 elif tipo == "audio":
                     media_id = msg.get("audio", {}).get("id")
-                tareas.add_task(bot.procesar_entrante, request.app.state.http, msg["from"],
-                                nombres.get(msg["from"]), msg.get("id"), tipo, texto, media_id)
+                tareas.add_task(bot.procesar_entrante, request.app.state.http, bot.Entrante(
+                    telefono=msg["from"], tipo=tipo, texto=texto, nombre=nombres.get(msg["from"]),
+                    wa_id=msg.get("id"), media_id=media_id,
+                    linea_id=meta.get("phone_number_id", ""), linea_numero=meta.get("display_phone_number"),
+                    enviado_en=bot.desde_timestamp(msg.get("timestamp")),
+                ))
     return {"ok": True}  # responder rápido para que Meta no reintente
