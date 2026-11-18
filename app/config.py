@@ -14,16 +14,17 @@ WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
-GRAPH_API_VERSION = os.getenv("GRAPH_API_VERSION", "v26.0")
+GRAPH_API_VERSION = os.getenv("GRAPH_API_VERSION") or "v26.0"
 
 # --- Gemini ---
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-3.7-flash"
 GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.6"))
 
 # --- Base de datos ---
 # En Render: la "Internal/External Database URL" de Postgres. En local: SQLite.
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'local.db'}")
+# (una variable vacía en .env cuenta como "no definida")
+DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip() or f"sqlite:///{(BASE_DIR / 'local.db').as_posix()}"
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
 elif DATABASE_URL.startswith("postgresql://"):
@@ -36,8 +37,8 @@ URL_PUBLICA = os.getenv("URL_PUBLICA", os.getenv("RENDER_EXTERNAL_URL", ""))  # 
 MINUTOS_KEEPALIVE = int(os.getenv("MINUTOS_KEEPALIVE", "10"))  # 0 = desactivado (planes pagos)
 
 # --- Comportamiento del bot ---
-NOMBRE_BOT = os.getenv("NOMBRE_BOT", "Sofía")
-NOMBRE_INSTITUCION = os.getenv("NOMBRE_INSTITUCION", "UNIMINUTO Girardot")
+NOMBRE_BOT = os.getenv("NOMBRE_BOT") or "Sofía"
+NOMBRE_INSTITUCION = os.getenv("NOMBRE_INSTITUCION") or "UNIMINUTO Girardot"
 MENSAJES_CONTEXTO = int(os.getenv("MENSAJES_CONTEXTO", "16"))       # mensajes previos que ve la IA
 HORAS_AUTO_DEVOLVER_BOT = float(os.getenv("HORAS_AUTO_DEVOLVER_BOT", "8"))  # si el asesor deja el chat abandonado
 HORARIO_ASESORES = os.getenv(

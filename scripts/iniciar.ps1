@@ -221,6 +221,11 @@ try {
     while ($true) {
         Start-Sleep -Seconds 5
         if ($servidor.HasExited) {
+            $caidas += 1
+            if ($caidas -ge 3 -and ((Get-Date) - $inicioCaidas).TotalSeconds -lt 60) {
+                Fallo 'El servidor falla al arrancar (3 veces seguidas). Toma captura del error de arriba y enviasela a quien te ayuda con el bot.'
+            }
+            if ($caidas -eq 1 -or ((Get-Date) - $inicioCaidas).TotalSeconds -ge 60) { $caidas = 1; $inicioCaidas = Get-Date }
             Aviso 'El servidor se detuvo; reiniciando...'
             $servidor = Start-Process $venvPy -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Puerto",
                 '--proxy-headers', '--forwarded-allow-ips=*') -NoNewWindow -PassThru
