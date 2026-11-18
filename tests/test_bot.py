@@ -1,0 +1,205 @@
+"""Pruebas sin internet: se simulan Gemini y la API de WhatsApp."""
+import hashlib
+import hmac
+import json
+import os
+import tempfile
+
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["SECRET_KEY"] = "test"
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import config, ia, main, whatsapp  # noqa: E402
+from app.db import Base, engine  # noqa: E402
+
+NUM = "573001112233"
+
+
+def payload(texto="Hola, qué carreras tienen?", msg_id="wamid.1", numero=NUM, tipo="text"):
+    msg = {"from": numero, "id": msg_id, "timestamp": "1", "type": tipo}
+    if tipo == "text":
+        msg["text"] = {"body": texto}
+    elif tipo == "image":
+        msg["image"] = {"id": "img1"}
+    return {"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {
+        "messaging_product": "whatsapp",
+        "contacts": [{"wa_id": numero, "profile": {"name": "Laura"}}],
+        "messages": [msg],
+    }}]}]}
+
+
+@pytest.fixture
+def e(monkeypatch):
+    Base.metadata.drop_all(engine)
+    enviados, llamadas = [], []
+
+    async def fake_enviar(_c, para, texto):
+        enviados.append((para, texto))
+        return None
+
+    async def fake_leido(*_a, **_k):
+        pass
+
+    async def fake_responder(historial, conocimiento, hay_asesores, ya_solicitado, texto=None, **_k):
+        llamadas.append({"historial": historial, "texto": texto, "hay_asesores": hay_asesores})
+        if "persona" in (texto or ""):
+            return ia.Respuesta("Claro, ya te comunico con un asesor.", True, "Pide hablar con una persona")
+        return ia.Respuesta("¡Hola Laura! Tenemos *Ingeniería de Sistemas*. ¿Qué modalidad prefieres?")
+
+    monkeypatch.setattr(whatsapp, "enviar_texto", fake_enviar)
+    monkeypatch.setattr(whatsapp, "marcar_leido", fake_leido)
+    monkeypatch.setattr(ia, "responder", fake_responder)
+    monkeypatch.setattr(config, "WHATSAPP_VERIFY_TOKEN", "secreto")
+    monkeypatch.setattr(config, "WHATSAPP_APP_SECRET", "")
+    with TestClient(main.app) as c:
+        c.enviados, c.llamadas = enviados, llamadas
+        yield c
+
+
+def crear_y_entrar(c, nombre="Ana Admin", email="ana@uni.edu", pw="clave1234"):
+    r = c.post("/api/registro", json={"nombre": nombre, "email": email, "password": pw})
+    assert r.status_code == 200, r.text
+    return c.post("/api/login", json={"email": email, "password": pw})
+
+
+# ---------- WhatsApp ----------
+def test_verificacion_webhook(e):
+    r = e.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "secreto", "hub.challenge": "123"})
+    assert r.status_code == 200 and r.text == "123"
+    assert e.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "x",
+                                     "hub.challenge": "1"}).status_code == 403
+
+
+def test_responde_y_recuerda(e):
+    e.post("/webhook", json=payload())
+    e.post("/webhook", json=payload("y cuánto vale?", "wamid.2"))
+    assert len(e.enviados) == 2 and e.enviados[0][0] == NUM
+    assert len(e.llamadas[1]["historial"]) == 2
+
+
+def test_no_duplica(e):
+    e.post("/webhook", json=payload(msg_id="dup"))
+    e.post("/webhook", json=payload(msg_id="dup"))
+    assert len(e.enviados) == 1
+
+
+def test_tipo_no_soportado(e):
+    e.post("/webhook", json=payload(tipo="image", msg_id="img"))
+    assert "solo puedo leer" in e.enviados[0][1] and not e.llamadas
+
+
+def test_firma(e, monkeypatch):
+    monkeypatch.setattr(config, "WHATSAPP_APP_SECRET", "abc")
+    cuerpo = json.dumps(payload(msg_id="f1")).encode()
+    assert e.post("/webhook", content=cuerpo, headers={"X-Hub-Signature-256": "sha256=mal"}).status_code == 401
+    firma = hmac.new(b"abc", cuerpo, hashlib.sha256).hexdigest()
+    r = e.post("/webhook", content=cuerpo, headers={"X-Hub-Signature-256": f"sha256={firma}",
+                                                     "Content-Type": "application/json"})
+    assert r.status_code == 200
+
+
+# ---------- cuentas ----------
+def test_primer_usuario_es_admin_y_los_demas_esperan_aprobacion(e):
+    assert crear_y_entrar(e).status_code == 200
+    assert e.get("/api/yo").json()["es_admin"] is True
+
+    otro = TestClient(main.app)
+    otro.post("/api/registro", json={"nombre": "Beto", "email": "beto@uni.edu", "password": "clave1234"})
+    assert otro.post("/api/login", json={"email": "beto@uni.edu", "password": "clave1234"}).status_code == 403
+
+    beto = next(a for a in e.get("/api/asesores").json() if a["email"] == "beto@uni.edu")
+    e.post(f"/api/asesores/{beto['id']}", json={"estado": "activo"})
+    assert otro.post("/api/login", json={"email": "beto@uni.edu", "password": "clave1234"}).status_code == 200
+    assert otro.get("/api/asesores").status_code == 403   # no es admin
+
+
+def test_password_incorrecta_y_sin_sesion(e):
+    crear_y_entrar(e)
+    nuevo = TestClient(main.app)
+    assert nuevo.post("/api/login", json={"email": "ana@uni.edu", "password": "mala1234"}).status_code == 400
+    assert nuevo.get("/api/bandeja").status_code == 401
+    assert nuevo.get("/panel", follow_redirects=False).status_code == 307
+
+
+# ---------- traspaso a asesor ----------
+def test_flujo_completo_de_traspaso(e):
+    crear_y_entrar(e)
+    e.post("/api/turno", json={"en_turno": True})
+    e.get("/api/bandeja")  # ping
+    e.post("/webhook", json=payload("quiero hablar con una persona", "w1"))
+    assert e.llamadas[-1]["hay_asesores"] is True
+
+    b = e.get("/api/bandeja?filtro=pendientes").json()
+    assert b["contadores"]["pendientes"] == 1
+    conv = b["conversaciones"][0]
+    assert conv["necesita_asesor"] and conv["motivo"] == "Pide hablar con una persona"
+
+    # El asesor toma el chat: la IA ya no responde
+    assert e.post(f"/api/conversaciones/{conv['id']}/tomar").status_code == 200
+    n = len(e.llamadas)
+    e.post("/webhook", json=payload("hola? sigue ahí?", "w2"))
+    assert len(e.llamadas) == n
+
+    # El asesor escribe y le llega por WhatsApp
+    assert e.post(f"/api/conversaciones/{conv['id']}/enviar", json={"texto": "Hola Laura, soy Ana"}).status_code == 200
+    assert e.enviados[-1] == (NUM, "Hola Laura, soy Ana")
+    msgs = e.get(f"/api/conversaciones/{conv['id']}").json()["mensajes"]
+    assert [m["origen"] for m in msgs if m["origen"] != "sistema"] == ["usuario", "bot", "usuario", "asesor"]
+
+    # Devuelve a la IA y la IA ve lo que dijo el asesor
+    e.post(f"/api/conversaciones/{conv['id']}/devolver")
+    e.post("/webhook", json=payload("gracias, y los horarios?", "w3"))
+    assert len(e.llamadas) == n + 1
+    assert any(h["texto"].startswith("[Asesor Ana Admin]") for h in e.llamadas[-1]["historial"])
+
+
+def test_otro_asesor_no_puede_quitar_chat(e):
+    crear_y_entrar(e)
+    e.post("/webhook", json=payload("hola", "w1"))
+    cid = e.get("/api/bandeja?filtro=todas").json()["conversaciones"][0]["id"]
+    e.post(f"/api/conversaciones/{cid}/tomar")
+
+    otro = TestClient(main.app)
+    otro.post("/api/registro", json={"nombre": "Beto", "email": "beto@uni.edu", "password": "clave1234"})
+    beto = next(a for a in e.get("/api/asesores").json() if a["email"] == "beto@uni.edu")
+    e.post(f"/api/asesores/{beto['id']}", json={"estado": "activo"})
+    otro.post("/api/login", json={"email": "beto@uni.edu", "password": "clave1234"})
+    assert otro.post(f"/api/conversaciones/{cid}/tomar").status_code == 409
+    assert otro.post(f"/api/conversaciones/{cid}/enviar", json={"texto": "hola"}).status_code == 409
+
+
+def test_sin_asesores_en_turno(e):
+    crear_y_entrar(e)          # registrado pero NO en turno
+    e.post("/webhook", json=payload("hola", "w1"))
+    assert e.llamadas[-1]["hay_asesores"] is False
+
+
+def test_conocimiento_editable(e):
+    crear_y_entrar(e)
+    assert "Ingeniería de Sistemas" in e.get("/api/conocimiento").json()["texto"]
+    e.put("/api/conocimiento", json={"texto": "Nuevo texto"})
+    assert e.get("/api/conocimiento").json()["texto"] == "Nuevo texto"
+
+
+def test_simulador(e):
+    crear_y_entrar(e)
+    r = e.post("/api/simular", json={"texto": "hola", "sesion": "abc"}).json()
+    d = e.get(f"/api/simular/{r['telefono']}").json()
+    assert [m["origen"] for m in d["mensajes"]] == ["usuario", "bot"]
+    assert not e.enviados                       # no sale por WhatsApp
+    assert e.delete(f"/api/simular/{r['telefono']}").json()["ok"]
+
+
+# ---------- utilidades ----------
+def test_marca_asesor_se_oculta():
+    texto, escalar, motivo = ia.extraer_marca("Ya te comunico 😊\n[[ASESOR: quiere homologar]]")
+    assert texto == "Ya te comunico 😊" and escalar and motivo == "quiere homologar"
+    assert ia.extraer_marca("Hola") == ("Hola", False, "")
+
+
+def test_formato_y_division():
+    assert whatsapp.formatear_para_whatsapp("**Hola**\n## Título\n- uno") == "*Hola*\n*Título*\n• uno"
+    partes = whatsapp.dividir(("a" * 3000 + "\n\n") * 3)
+    assert len(partes) == 3 and all(len(p) <= 4000 for p in partes)

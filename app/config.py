@@ -1,0 +1,46 @@
+"""Configuración leída de variables de entorno (.env en local, Environment en Render)."""
+import os
+import secrets
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# --- WhatsApp Cloud API (Meta) ---
+WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
+GRAPH_API_VERSION = os.getenv("GRAPH_API_VERSION", "v26.0")
+
+# --- Gemini ---
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
+GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.6"))
+
+# --- Base de datos ---
+# En Render: la "Internal/External Database URL" de Postgres. En local: SQLite.
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'local.db'}")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+
+# --- Panel de asesores ---
+SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_hex(32)  # en Render se genera fija
+HORAS_SESION = int(os.getenv("HORAS_SESION", "12"))
+URL_PUBLICA = os.getenv("URL_PUBLICA", os.getenv("RENDER_EXTERNAL_URL", ""))  # Render la define sola
+MINUTOS_KEEPALIVE = int(os.getenv("MINUTOS_KEEPALIVE", "10"))  # 0 = desactivado (planes pagos)
+
+# --- Comportamiento del bot ---
+NOMBRE_BOT = os.getenv("NOMBRE_BOT", "Sofía")
+NOMBRE_INSTITUCION = os.getenv("NOMBRE_INSTITUCION", "UNIMINUTO Girardot")
+MENSAJES_CONTEXTO = int(os.getenv("MENSAJES_CONTEXTO", "16"))       # mensajes previos que ve la IA
+HORAS_AUTO_DEVOLVER_BOT = float(os.getenv("HORAS_AUTO_DEVOLVER_BOT", "8"))  # si el asesor deja el chat abandonado
+HORARIO_ASESORES = os.getenv(
+    "HORARIO_ASESORES", "lunes a viernes de 8:00 a. m. a 6:00 p. m. y sábados de 8:00 a. m. a 12:00 m."
+)
+ARCHIVO_CONOCIMIENTO = BASE_DIR / "conocimiento" / "universidad.md"
