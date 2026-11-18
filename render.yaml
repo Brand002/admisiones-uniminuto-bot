@@ -27,7 +27,7 @@ services:
       - key: GEMINI_MODEL
         value: gemini-3.7-flash
       - key: GRAPH_API_VERSION
-        value: v26.0
+        value: v27.0
       - key: NOMBRE_BOT
         value: Sofía
       - key: NOMBRE_INSTITUCION

@@ -75,6 +75,11 @@ async def pagina_registro():
     return FileResponse(WEB / "login.html")
 
 
+@app.get("/privacidad", include_in_schema=False)
+async def pagina_privacidad():
+    return FileResponse(WEB / "privacidad.html")
+
+
 @app.get("/panel", include_in_schema=False)
 async def pagina_panel(request: Request):
     if not _logueado(request):
