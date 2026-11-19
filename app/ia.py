@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 
 from google import genai
@@ -131,14 +132,36 @@ def _modelos() -> list[str]:
     return lista
 
 
+def _con_razonamiento_minimo(cfg):
+    if config.GEMINI_RAZONAMIENTO in ("", "NORMAL", "DEFAULT"):
+        return cfg
+    try:
+        nivel = types.ThinkingLevel[config.GEMINI_RAZONAMIENTO]
+        return cfg.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level=nivel)})
+    except Exception:
+        return cfg
+
+
+async def _llamar(modelo, contents, cfg):
+    return await asyncio.wait_for(
+        cliente().aio.models.generate_content(model=modelo, contents=contents, config=cfg),
+        timeout=config.SEGUNDOS_TIMEOUT_IA + 5)
+
+
 async def _generar(contents, cfg):
     errores = []
+    rapido = _con_razonamiento_minimo(cfg)
     for modelo in _modelos():
         try:
-            log.info("Consultando a Gemini (%s)...", modelo)
-            r = await asyncio.wait_for(
-                cliente().aio.models.generate_content(model=modelo, contents=contents, config=cfg),
-                timeout=config.SEGUNDOS_TIMEOUT_IA + 5)
+            inicio = time.monotonic()
+            try:
+                r = await _llamar(modelo, contents, rapido)
+            except Exception as e:
+                if rapido is not cfg and "think" in str(e).lower():
+                    r = await _llamar(modelo, contents, cfg)   # el modelo no acepta ese ajuste
+                else:
+                    raise
+            log.info("Respuesta de Gemini (%s) en %.1f s", modelo, time.monotonic() - inicio)
             if modelo != estado["modelo_activo"]:
                 log.info("Usando el modelo %s", modelo)
             estado["modelo_activo"], estado["ultimo_error"] = modelo, ""

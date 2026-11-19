@@ -19,6 +19,10 @@ GRAPH_API_VERSION = os.getenv("GRAPH_API_VERSION") or "v27.0"
 # --- Gemini ---
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
+if GEMINI_MODEL == "gemini-3.7-flash":   # nombre equivocado de versiones anteriores
+    GEMINI_MODEL = "gemini-3.6-flash"
+# Cuánto "piensa" la IA antes de responder: MINIMAL = lo más rápido (suficiente para admisiones)
+GEMINI_RAZONAMIENTO = (os.getenv("GEMINI_RAZONAMIENTO") or "MINIMAL").upper()
 SEGUNDOS_TIMEOUT_IA = int(os.getenv("SEGUNDOS_TIMEOUT_IA", "40"))
 GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.6"))
 

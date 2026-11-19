@@ -267,7 +267,7 @@ $('#sim-form').addEventListener('submit', async (e) => {
   estado.sim.ultimoId = Infinity; // evitar duplicar mientras llega del servidor
   estado.sim.esperando = true; $('#sim-escribiendo').textContent = 'escribiendo…';
   try { await post('/api/simular', { texto, sesion: estado.sim.sesion }); } catch (err) { toast(err.message); }
-  setTimeout(() => refrescarSim(true), 600);
+  setTimeout(() => refrescarSim(true), 400);
 });
 $('#sim-texto').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#sim-form').requestSubmit(); } });
 $('#sim-reiniciar').addEventListener('click', async () => {
@@ -367,5 +367,6 @@ $('#form-clave').addEventListener('submit', async (e) => {
   pintarTurno();
   await cargarBandeja();
   setInterval(cargarBandeja, 4000);
-  setInterval(() => { refrescarChat(); if ($('#vista-prueba').classList.contains('activa')) refrescarSim(); }, 2000);
+  setInterval(() => { refrescarChat(); }, 2000);
+  setInterval(() => { if ($('#vista-prueba').classList.contains('activa')) refrescarSim(); }, 800);
 })();
