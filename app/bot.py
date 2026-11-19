@@ -1,6 +1,7 @@
 """Flujo de cada mensaje entrante: guardar, decidir si responde la IA o un asesor, y enviar."""
 import asyncio
 import logging
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from app.db import (Conversacion, Mensaje, SessionLocal, ahora, asesores_en_turn
 
 log = logging.getLogger("bot")
 _locks: dict[str, asyncio.Lock] = {}
+_tareas: set = set()
 _en_espera: dict[str, int] = defaultdict(int)   # mensajes de la misma persona esperando turno
 
 MINUTOS_ATRASO = 3   # si llega con más retraso que esto, la IA se disculpa por la demora
@@ -153,8 +155,36 @@ async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool)
     if otros_esperando and texto:
         return
 
-    if e.wa_id and not e.simulada:
-        await whatsapp.marcar_leido(http, e.wa_id, linea_id=e.linea_id or None)
+    if e.wa_id and not e.simulada:   # "escribiendo..." en paralelo, sin esperar a Meta
+        _tareas.add(t := asyncio.create_task(whatsapp.marcar_leido(http, e.wa_id, linea_id=e.linea_id or None)))
+        t.add_done_callback(_tareas.discard)
+
+    envio = {"ultimo": None, "cortado": False}
+
+    async def mandar(parte: str) -> None:
+        """Envía un mensaje corto; entre uno y otro deja una pausa de "escribiendo..." como una persona."""
+        if envio["cortado"] or not parte.strip():
+            return
+        if envio["ultimo"] is not None:
+            if e.wa_id and not e.simulada:
+                await whatsapp.marcar_leido(http, e.wa_id, linea_id=e.linea_id or None)
+            falta = pausa_escritura(parte) - (time.monotonic() - envio["ultimo"])
+            if falta > 0:
+                await asyncio.sleep(falta)
+        with SessionLocal() as s:
+            conv = s.get(Conversacion, conv_id)
+            if conv.modo == "humano":   # un asesor tomó el chat mientras la IA respondía
+                envio["cortado"] = True
+                return
+            salida = Mensaje(conversacion_id=conv.id, origen="bot", texto=parte)
+            s.add(salida)
+            conv.ultima_actividad = ahora()
+            s.commit()
+            error = await enviar(http, conv, parte)
+            if error:
+                salida.error_envio = error
+                s.commit()
+        envio["ultimo"] = time.monotonic()
 
     if not texto:
         respuesta = ia.Respuesta(TEXTO_NO_SOPORTADO)
@@ -168,12 +198,13 @@ async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool)
                         f"anteriores sin respuesta se enviaron hace unos {hace} y no se respondieron por una falla "
                         f"técnica. Empieza disculpándote brevemente por la demora y responde todo lo pendiente "
                         f"en un solo mensaje.]")
-        respuesta = await ia.responder(historial, conocimiento, hay_asesores, ya_solicitado, texto_ia)
+        respuesta = await ia.responder(historial, conocimiento, hay_asesores, ya_solicitado, texto_ia,
+                                       al_parte=mandar)
 
     # 4) Registrar la solicitud de asesor (si aplica)
     with SessionLocal() as s:
         conv = s.get(Conversacion, conv_id)
-        if conv.modo == "humano":   # un asesor lo tomó mientras la IA pensaba
+        if conv.modo == "humano" or envio["cortado"]:   # un asesor lo tomó mientras la IA pensaba
             return
         if respuesta.escalar and not conv.necesita_asesor:
             conv.necesita_asesor = True
@@ -182,25 +213,10 @@ async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool)
             registrar_sistema(s, conv, f"🔔 Se solicitó un asesor: {respuesta.motivo}")
         s.commit()
 
-    # 5) Enviar la respuesta en varios mensajes cortos, con pausas de "escribiendo..." como una persona
-    partes = partir_mensajes(respuesta.texto)
-    for i, parte in enumerate(partes):
-        if i > 0:
-            if e.wa_id and not e.simulada:
-                await whatsapp.marcar_leido(http, e.wa_id, linea_id=e.linea_id or None)
-            await asyncio.sleep(pausa_escritura(parte))
-        with SessionLocal() as s:
-            conv = s.get(Conversacion, conv_id)
-            if conv.modo == "humano":   # un asesor tomó el chat en medio de la respuesta
-                return
-            salida = Mensaje(conversacion_id=conv.id, origen="bot", texto=parte)
-            s.add(salida)
-            conv.ultima_actividad = ahora()
-            s.commit()
-            error = await enviar(http, conv, parte)
-            if error:
-                salida.error_envio = error
-                s.commit()
+    # 5) Enviar lo que falte (si la IA no lo fue entregando en vivo)
+    if respuesta.texto.strip():
+        for parte in partir_mensajes(respuesta.texto, max(1, 4 - respuesta.enviadas)):
+            await mandar(parte)
 
 
 def partir_mensajes(texto: str, maximo: int = 4) -> list[str]:
@@ -215,8 +231,8 @@ def partir_mensajes(texto: str, maximo: int = 4) -> list[str]:
 
 
 def pausa_escritura(texto: str) -> float:
-    """Segundos de "escribiendo..." antes de un mensaje, según su largo (entre 1 y 3,5 s)."""
-    return min(3.5, 1.0 + len(texto) / 80)
+    """Segundos de "escribiendo..." antes de un mensaje, según su largo (entre 0,8 y 2,5 s)."""
+    return min(2.5, 0.8 + len(texto) / 100)
 
 
 TEXTO_DATOS_BORRADOS = (

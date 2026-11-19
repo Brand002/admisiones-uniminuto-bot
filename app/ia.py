@@ -37,6 +37,7 @@ class Respuesta:
     escalar: bool = False
     motivo: str = ""
     error: bool = False
+    enviadas: int = 0   # partes que ya se mandaron mientras la IA seguía escribiendo
 
 
 def instrucciones_sistema(conocimiento: str, hay_asesores: bool, ya_solicitado: bool) -> str:
@@ -205,19 +206,100 @@ async def _generar(contents, cfg):
     raise RuntimeError(estado["ultimo_error"])
 
 
+# --- Respuesta "en vivo": cada mensaje corto sale apenas la IA lo termina de escribir ---
+_SEPARADOR = re.compile(r"(?:^|\n)[ \t]*-{3,}[ \t]*\n")
+MAX_PARTES = 4
+
+
+async def _flujo(modelo, contents, cfg):
+    it = await asyncio.wait_for(
+        cliente().aio.models.generate_content_stream(model=modelo, contents=contents, config=cfg),
+        timeout=config.SEGUNDOS_TIMEOUT_IA)
+    while True:
+        try:
+            trozo = await asyncio.wait_for(it.__anext__(), timeout=config.SEGUNDOS_TIMEOUT_IA)
+        except StopAsyncIteration:
+            return
+        try:
+            yield trozo.text or ""
+        except Exception:   # trozos sin texto (p. ej. solo razonamiento)
+            yield ""
+
+
+async def _generar_en_partes(contents, cfg, al_parte) -> tuple[str, str, int]:
+    """Devuelve (texto completo, lo que falta por enviar, partes ya enviadas)."""
+    errores = []
+    rapido = _con_razonamiento_minimo(cfg)
+    for modelo in _modelos():
+        opciones = [rapido, cfg] if rapido is not cfg else [cfg]
+        for usar in opciones:
+            texto, pendiente, enviadas = "", "", 0
+            inicio = time.monotonic()
+            try:
+                async for trozo in _flujo(modelo, contents, usar):
+                    texto += trozo
+                    pendiente += trozo
+                    while enviadas < MAX_PARTES - 1:
+                        m = _SEPARADOR.search(pendiente)
+                        if not m:
+                            break
+                        parte, pendiente = pendiente[:m.start()], pendiente[m.end():]
+                        limpio = extraer_marca(parte)[0]
+                        if limpio:
+                            await al_parte(limpio)
+                            enviadas += 1
+                log.info("Respuesta de Gemini (%s) en %.1f s", modelo, time.monotonic() - inicio)
+                estado["modelo_activo"], estado["ultimo_error"] = modelo, ""
+                return texto, pendiente, enviadas
+            except asyncio.TimeoutError:
+                msg = f"Google no respondió en {config.SEGUNDOS_TIMEOUT_IA} s (revisa internet, antivirus o firewall)"
+                if enviadas:
+                    log.warning("Se cortó la respuesta de %s: %s", modelo, msg)
+                    return texto, "", enviadas
+                errores.append(f"{modelo}: {msg}")
+                estado["ultimo_error"] = " | ".join(errores)
+                raise RuntimeError(estado["ultimo_error"])
+            except Exception as e:
+                msg = str(e) or e.__class__.__name__
+                if enviadas:   # ya salió parte de la respuesta: no empezar de nuevo
+                    log.warning("Se cortó la respuesta de %s: %s", modelo, msg[:300])
+                    return texto, "", enviadas
+                if usar is rapido and rapido is not cfg and "think" in msg.lower():
+                    continue   # el modelo no acepta ese ajuste: reintentar sin él
+                errores.append(f"{modelo}: {msg[:300]}")
+                log.warning("Falló el modelo %s: %s", modelo, msg[:300])
+                if any(x in msg for x in ("API key", "API_KEY", "PERMISSION_DENIED", "UNAUTHENTICATED")):
+                    estado["ultimo_error"] = " | ".join(errores)
+                    raise RuntimeError(estado["ultimo_error"])
+                break
+    estado["ultimo_error"] = " | ".join(errores)
+    raise RuntimeError(estado["ultimo_error"])
+
+
 async def responder(historial: list[dict], conocimiento: str, hay_asesores: bool, ya_solicitado: bool,
                     texto: str | None = None, audio: bytes | None = None,
-                    audio_mime: str = "audio/ogg") -> Respuesta:
+                    audio_mime: str = "audio/ogg", al_parte=None) -> Respuesta:
+    """Si se pasa al_parte (función async), cada mensaje corto se entrega apenas está listo
+    y la Respuesta trae solo lo que faltó por enviar."""
     partes: list[types.Part] = []
     if audio:
         partes.append(types.Part.from_bytes(data=audio, mime_type=audio_mime))
     partes.append(types.Part.from_text(text=texto or "(La persona envió un audio)"))
     try:
-        r = await _generar(_a_contents(historial, partes), types.GenerateContentConfig(
+        cfg = types.GenerateContentConfig(
             system_instruction=instrucciones_sistema(conocimiento, hay_asesores, ya_solicitado),
             temperature=config.GEMINI_TEMPERATURE,
             max_output_tokens=8192,   # holgado: los modelos que "piensan" gastan tokens antes de responder
-        ))
+        )
+        if al_parte:
+            completo, resto, enviadas = await _generar_en_partes(_a_contents(historial, partes), cfg, al_parte)
+            _, escalar, motivo = extraer_marca(completo)
+            resto = extraer_marca(resto)[0]
+            if not resto and not enviadas:
+                log.error("La IA devolvió una respuesta vacía")
+                return Respuesta(MENSAJE_ERROR, True, "La IA no generó respuesta", error=True)
+            return Respuesta(resto, escalar, motivo, enviadas=enviadas)
+        r = await _generar(_a_contents(historial, partes), cfg)
         limpio, escalar, motivo = extraer_marca(r.text or "")
         if not limpio:
             log.error("La IA devolvió una respuesta vacía")

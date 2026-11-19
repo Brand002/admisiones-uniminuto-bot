@@ -371,3 +371,37 @@ def test_presentacion_al_tomar_chat(e):
     e.put("/api/presentacion", json={"texto": "Hola {nombre_mal_escrito}"})
     e.post(f"/api/conversaciones/{cid}/devolver")
     assert e.post(f"/api/conversaciones/{cid}/tomar").json()["presentacion"] == "Hola {nombre_mal_escrito}"
+
+
+def test_respuesta_en_vivo_envia_cada_parte_apenas_esta_lista(monkeypatch):
+    import asyncio
+    from app import ia as ia_mod
+
+    trozos = ["Hola! Sistemas es noc", "turna\n--", "-\nQueda en *$3.101.700*\n---\n¿Ya termi",
+              "naste el bachillerato?\n[[ASESOR: quiere inscribirse]]"]
+
+    class Trozo:
+        def __init__(self, t): self.text = t
+
+    class Modelos:
+        async def generate_content_stream(self, model, contents, config):
+            async def gen():
+                for t in trozos:
+                    yield Trozo(t)
+            return gen()
+
+    class Cliente:
+        class aio:
+            models = Modelos()
+
+    monkeypatch.setattr(ia_mod, "cliente", lambda: Cliente())
+    ia_mod.estado.update(modelo_activo=None, ultimo_error="")
+    enviadas = []
+
+    async def al_parte(p):
+        enviadas.append(p)
+
+    r = asyncio.run(ia_mod.responder([], "info", False, False, "hola", al_parte=al_parte))
+    assert enviadas == ["Hola! Sistemas es nocturna", "Queda en *$3.101.700*"]
+    assert r.texto == "¿Ya terminaste el bachillerato?" and r.enviadas == 2
+    assert r.escalar and r.motivo == "quiere inscribirse" and not r.error
