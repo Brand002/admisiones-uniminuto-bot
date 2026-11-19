@@ -21,6 +21,7 @@
   color-scheme: light;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0; background: var(--fondo); color: var(--texto);
@@ -57,6 +58,15 @@ a { color: var(--morado-2); }
   padding: 10px 12px; border: 1px solid var(--borde); border-radius: 9px; background: #fff;
 }
 .campo input:focus, textarea:focus, .buscador:focus { outline: 2px solid #6a2c9355; border-color: var(--morado-2); }
+.clave { position: relative; display: block; }
+.clave input { width: 100%; padding-right: 76px; }
+.ver-clave {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  border: 0; background: transparent; color: var(--morado-2); font-size: 13px; font-weight: 600;
+  padding: 6px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 5px;
+}
+.ver-clave:hover { background: var(--morado-claro); }
+.ver-clave svg { width: 17px; height: 17px; }
 .auth-card .btn.primario { width: 100%; justify-content: center; padding: 11px; }
 .auth-alt { text-align: center; margin-top: 16px; font-size: 14px; color: var(--suave); }
 .aviso { padding: 10px 12px; border-radius: 9px; font-size: 14px; margin-bottom: 14px; display: none; }
