@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 
 from app import auth, bot, config
 from app.db import (Ajuste, Asesor, Conversacion, Mensaje, SessionLocal, ahora, asesores_en_turno,
-                    utc)
+                    obtener_ajuste, utc)
 
 router = APIRouter(prefix="/api")
 
@@ -195,7 +195,31 @@ def tomar(cid: int, a: Asesor = Depends(auth.asesor_actual)):
         c.ultimo_msg_asesor = ahora()
         bot.registrar_sistema(s, c, f"👤 {a.nombre} tomó el chat. La IA deja de responder.")
         s.commit()
-    return {"ok": True}
+        presentacion = armar_presentacion(s, a, c)
+    return {"ok": True, "presentacion": presentacion}
+
+
+PRESENTACION_POR_DEFECTO = (
+    "Hola {aspirante}, te saluda {asesor} del Área de Mercadeo de UNIMINUTO Girardot 😊 "
+    "Ya revisé tu conversación con nuestro asistente. ¿En qué te puedo ayudar?"
+)
+
+
+def _primer_nombre(nombre: str | None) -> str:
+    return (nombre or "").strip().split(" ")[0] if nombre else ""
+
+
+def armar_presentacion(s, asesor: Asesor, conv: Conversacion) -> str:
+    """Mensaje de presentación del asesor. Variables: {asesor} y {aspirante}."""
+    plantilla = obtener_ajuste(s, "presentacion_asesor", PRESENTACION_POR_DEFECTO)
+    aspirante = "" if conv.es_simulada else _primer_nombre(conv.nombre)
+    try:
+        texto = plantilla.format(asesor=_primer_nombre(asesor.nombre) or asesor.nombre, aspirante=aspirante)
+    except (KeyError, IndexError, ValueError):
+        return plantilla.strip()
+    # Si no hay nombre del aspirante, que no quede "Hola , te saluda..."
+    texto = re.sub(r"[ \t]+([,!?.])", r"\1", texto)
+    return re.sub(r"[ \t]{2,}", " ", texto).strip()
 
 
 @router.post("/conversaciones/{cid}/devolver")
@@ -332,6 +356,27 @@ class TextoConocimiento(BaseModel):
 async def diagnostico_ia(_: Asesor = Depends(auth.asesor_actual)):
     from app import ia
     return await ia.diagnostico()
+
+
+class TextoPlantilla(BaseModel):
+    texto: str = Field(min_length=1, max_length=1000)
+
+
+@router.get("/presentacion")
+def ver_presentacion(_: Asesor = Depends(auth.asesor_actual)):
+    with SessionLocal() as s:
+        return {"texto": obtener_ajuste(s, "presentacion_asesor", PRESENTACION_POR_DEFECTO)}
+
+
+@router.put("/presentacion")
+def guardar_presentacion(datos: TextoPlantilla, _: Asesor = Depends(auth.solo_admin)):
+    with SessionLocal() as s:
+        a = s.get(Ajuste, "presentacion_asesor") or Ajuste(clave="presentacion_asesor", valor="")
+        a.valor = datos.texto.strip()
+        a.actualizado = ahora()
+        s.merge(a)
+        s.commit()
+    return {"ok": True}
 
 
 @router.get("/conocimiento")

@@ -239,8 +239,15 @@ async function refrescarChat() {
 async function accion(a) {
   if (a === 'eliminar') return eliminarChat();
   try {
-    await post(`/api/conversaciones/${estado.convId}/${a}`);
-    toast({ tomar: 'Tomaste el chat. La IA dejó de responder.', devolver: 'La IA vuelve a atender este chat.', descartar: 'Solicitud marcada como atendida.' }[a]);
+    const r = await post(`/api/conversaciones/${estado.convId}/${a}`);
+    if (a === 'tomar' && r.presentacion) {
+      const ta = $('#c-texto');
+      if (ta && !ta.value.trim()) {
+        ta.value = r.presentacion;
+        ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px';
+      }
+    }
+    toast({ tomar: 'Tomaste el chat. Revisa el mensaje de presentación y envíalo con Enter.', devolver: 'La IA vuelve a atender este chat.', descartar: 'Solicitud marcada como atendida.' }[a]);
     if (a === 'tomar') $('#c-texto')?.focus();
   } catch (e) { toast(e.message); }
   refrescarChat(); cargarBandeja();
@@ -306,6 +313,10 @@ async function refrescarSim(completo = false) {
 
 /* ---------- conocimiento ---------- */
 async function cargarConocimiento() {
+  const p = await api('/api/presentacion');
+  $('#presentacion').value = p.texto;
+  $('#presentacion').readOnly = !estado.yo.es_admin;
+  $('#guardar-presentacion').hidden = !estado.yo.es_admin;
   const d = await api('/api/conocimiento');
   $('#conocimiento').value = d.texto;
   $('#conocimiento').readOnly = !estado.yo.es_admin;
@@ -317,6 +328,12 @@ async function cargarConocimiento() {
 $('#guardar-conocimiento').addEventListener('click', async () => {
   try { await api('/api/conocimiento', { method: 'PUT', body: JSON.stringify({ texto: $('#conocimiento').value }) });
     $('#estado-conocimiento').textContent = 'Guardado ✓ — la IA ya usa esta información.'; }
+  catch (e) { toast(e.message); }
+});
+
+$('#guardar-presentacion').addEventListener('click', async () => {
+  try { await api('/api/presentacion', { method: 'PUT', body: JSON.stringify({ texto: $('#presentacion').value }) });
+        $('#estado-presentacion').textContent = 'Guardado ✓'; }
   catch (e) { toast(e.message); }
 });
 

@@ -78,6 +78,16 @@
         </div>
         <div class="aviso" id="resultado-ia" style="margin-top:12px"></div>
       </div>
+      <div class="tarjeta" style="margin-top:18px">
+        <h3 style="margin:0 0 4px;color:var(--morado)">Mensaje de presentación del asesor</h3>
+        <p class="sub" style="margin:0 0 10px">Aparece listo para enviar cuando un asesor toma un chat; el asesor puede editarlo antes de enviarlo.
+          Usa <b>{asesor}</b> para el nombre del asesor y <b>{aspirante}</b> para el nombre del aspirante.</p>
+        <textarea class="editor" id="presentacion" style="min-height:90px" spellcheck="true"></textarea>
+        <div class="fila">
+          <button class="btn primario" id="guardar-presentacion">Guardar mensaje</button>
+          <span class="estado-guardado" id="estado-presentacion"></span>
+        </div>
+      </div>
     </div>
   </section>
 

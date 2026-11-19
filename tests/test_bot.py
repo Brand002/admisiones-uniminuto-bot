@@ -357,3 +357,17 @@ def test_eliminar_chat(e):
     assert e.get("/api/bandeja").json()["conversaciones"] == []
     e.post("/webhook", json=payload("sigo aquí", "x2"))      # si vuelve a escribir, chat nuevo
     assert len(e.get("/api/bandeja").json()["conversaciones"]) == 1
+
+
+def test_presentacion_al_tomar_chat(e):
+    crear_y_entrar(e, nombre="Ana María Ruiz")
+    e.post("/webhook", json=payload("hola", "pr1"))
+    cid = e.get("/api/bandeja").json()["conversaciones"][0]["id"]
+    r = e.post(f"/api/conversaciones/{cid}/tomar").json()
+    assert r["presentacion"].startswith("Hola Laura, te saluda Ana del Área de Mercadeo")
+    assert e.put("/api/presentacion", json={"texto": "Buenas {aspirante}! Soy {asesor} 👋"}).status_code == 200
+    e.post(f"/api/conversaciones/{cid}/devolver")
+    assert e.post(f"/api/conversaciones/{cid}/tomar").json()["presentacion"] == "Buenas Laura! Soy Ana 👋"
+    e.put("/api/presentacion", json={"texto": "Hola {nombre_mal_escrito}"})
+    e.post(f"/api/conversaciones/{cid}/devolver")
+    assert e.post(f"/api/conversaciones/{cid}/tomar").json()["presentacion"] == "Hola {nombre_mal_escrito}"
