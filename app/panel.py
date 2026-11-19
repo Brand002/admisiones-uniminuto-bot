@@ -221,6 +221,20 @@ def descartar(cid: int, a: Asesor = Depends(auth.asesor_actual)):
     return {"ok": True}
 
 
+@router.delete("/conversaciones/{cid}")
+def eliminar_conversacion(cid: int, a: Asesor = Depends(auth.asesor_actual)):
+    """Borra el chat y sus mensajes del panel. Si la persona vuelve a escribir, se crea un chat nuevo."""
+    with SessionLocal() as s:
+        c = _get_conv(s, cid)
+        if c.modo == "humano" and c.asesor_id not in (None, a.id) and not a.es_admin:
+            raise HTTPException(403, f"Este chat lo está atendiendo {c.asesor.nombre}; solo esa persona o un administrador puede eliminarlo")
+        for m in s.scalars(select(Mensaje).where(Mensaje.conversacion_id == c.id)).unique().all():
+            s.delete(m)
+        s.delete(c)
+        s.commit()
+    return {"ok": True}
+
+
 class Envio(BaseModel):
     texto: str = Field(min_length=1, max_length=4000)
 

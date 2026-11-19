@@ -339,3 +339,21 @@ def test_partir_mensajes_y_envio_en_varias_partes(e, monkeypatch):
     monkeypatch.setattr(ia, "responder", varias)
     e.post("/webhook", json=payload("hola", "p1"))
     assert [t for _, t in e.enviados] == ["Claro", "Es en la noche", "¿Te sirve?"]
+
+
+def test_eliminar_chat(e):
+    crear_y_entrar(e)
+    e.post("/webhook", json=payload("hola", "x1"))
+    cid = e.get("/api/bandeja").json()["conversaciones"][0]["id"]
+    # otro asesor no puede borrar un chat que tiene tomado alguien más
+    e.post(f"/api/conversaciones/{cid}/tomar")
+    otro = TestClient(main.app)
+    otro.post("/api/registro", json={"nombre": "Beto", "email": "beto@uni.edu", "password": "clave1234"})
+    beto = next(a for a in e.get("/api/asesores").json() if a["email"] == "beto@uni.edu")
+    e.post(f"/api/asesores/{beto['id']}", json={"estado": "activo"})
+    otro.post("/api/login", json={"email": "beto@uni.edu", "password": "clave1234"})
+    assert otro.delete(f"/api/conversaciones/{cid}").status_code == 403
+    assert e.delete(f"/api/conversaciones/{cid}").status_code == 200
+    assert e.get("/api/bandeja").json()["conversaciones"] == []
+    e.post("/webhook", json=payload("sigo aquí", "x2"))      # si vuelve a escribir, chat nuevo
+    assert len(e.get("/api/bandeja").json()["conversaciones"]) == 1

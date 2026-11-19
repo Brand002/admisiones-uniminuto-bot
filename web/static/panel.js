@@ -180,6 +180,7 @@ function pintarCabecera(c) {
   if (c.modo === 'humano' && !mio) acc.push('<button class="btn" data-a="tomar">Tomar de todos modos</button>');
   if (c.modo === 'humano' && (mio || estado.yo.es_admin)) acc.push('<button class="btn" data-a="devolver">Devolver a la IA</button>');
   if (c.necesita_asesor && c.modo === 'bot') acc.push('<button class="btn" data-a="descartar" title="La IA ya lo resolvió">Marcar atendido</button>');
+  if (!(c.modo === 'humano' && !mio && !estado.yo.es_admin)) acc.push('<button class="btn peligro" data-a="eliminar" title="Borra este chat del panel">Eliminar</button>');
   $('#c-acciones').innerHTML = acc.join('');
   $('#c-acciones').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => accion(b.dataset.a)));
 
@@ -236,12 +237,28 @@ async function refrescarChat() {
 }
 
 async function accion(a) {
+  if (a === 'eliminar') return eliminarChat();
   try {
     await post(`/api/conversaciones/${estado.convId}/${a}`);
     toast({ tomar: 'Tomaste el chat. La IA dejó de responder.', devolver: 'La IA vuelve a atender este chat.', descartar: 'Solicitud marcada como atendida.' }[a]);
     if (a === 'tomar') $('#c-texto')?.focus();
   } catch (e) { toast(e.message); }
   refrescarChat(); cargarBandeja();
+}
+
+async function eliminarChat() {
+  const c = estado.conv;
+  const nombre = c ? (c.nombre || telefonoBonito(c.telefono)) : 'este chat';
+  if (!confirm(`¿Eliminar el chat con ${nombre}?\n\nSe borran todos sus mensajes del panel y no se puede deshacer. ` +
+               `(En el WhatsApp de la persona la conversación sigue igual.)`)) return;
+  try {
+    await api(`/api/conversaciones/${estado.convId}`, { method: 'DELETE' });
+    toast('Chat eliminado.');
+    estado.convId = null; estado.conv = null;
+    $('#vista-chats').classList.remove('con-chat');
+    $('#chat').innerHTML = '<div class="sin-chat" id="sin-chat"><div><b>Selecciona un chat</b>Los chats que la IA marque como "necesita asesor" aparecen primero.</div></div>';
+  } catch (e) { toast(e.message); }
+  cargarBandeja();
 }
 
 async function enviarMensaje(e) {
