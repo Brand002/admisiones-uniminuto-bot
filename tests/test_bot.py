@@ -405,3 +405,47 @@ def test_respuesta_en_vivo_envia_cada_parte_apenas_esta_lista(monkeypatch):
     assert enviadas == ["Hola! Sistemas es nocturna", "Queda en *$3.101.700*"]
     assert r.texto == "¿Ya terminaste el bachillerato?" and r.enviadas == 2
     assert r.escalar and r.motivo == "quiere inscribirse" and not r.error
+
+
+def test_google_saturado_reintenta_y_luego_usa_respaldo(monkeypatch):
+    import asyncio
+    from app import ia as ia_mod
+    llamados = []
+    fallos = {"gemini-3.6-flash": 2, "gemini-3.8-flash": 1}
+
+    class Resp:
+        text = "Hola, te cuento"
+
+    class Modelos:
+        async def generate_content(self, model, contents, config):
+            llamados.append(model)
+            if fallos.get(model, 0) > 0:
+                fallos[model] -= 1
+                raise Exception("503 UNAVAILABLE The model is overloaded")
+            return Resp()
+
+    class Cliente:
+        class aio:
+            models = Modelos()
+
+    async def sin_espera(_s):
+        return None
+
+    monkeypatch.setattr(ia_mod, "cliente", lambda: Cliente())
+    monkeypatch.setattr(ia_mod.asyncio, "sleep", sin_espera)
+    monkeypatch.setattr(config, "GEMINI_MODEL", "gemini-3.6-flash")
+    ia_mod.estado.update(modelo_activo=None, ultimo_error="", no_disponibles=set(), volver_al_principal=0.0)
+    r = asyncio.run(ia_mod.responder([], "info", False, False, "hola"))
+    assert not r.error and r.texto == "Hola, te cuento"
+    # 3.6 falla dos veces (intento + reintento), 3.8 falla una y funciona al reintentar
+    assert llamados == ["gemini-3.6-flash", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-flash"]
+    assert ia_mod.estado["modelo_activo"] == "gemini-3.8-flash"
+    # pasado el tiempo de espera vuelve a probar el principal
+    ia_mod.estado["volver_al_principal"] = 0.0
+    asyncio.run(ia_mod.responder([], "info", False, False, "otra"))
+    assert llamados[-1] == "gemini-3.6-flash"
+
+
+def test_favicon(e):
+    r = e.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg")

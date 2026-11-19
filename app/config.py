@@ -23,7 +23,8 @@ if GEMINI_MODEL == "gemini-3.7-flash":   # nombre equivocado de versiones anteri
     GEMINI_MODEL = "gemini-3.6-flash"
 # Cuánto "piensa" la IA antes de responder: MINIMAL = lo más rápido (suficiente para admisiones)
 GEMINI_RAZONAMIENTO = (os.getenv("GEMINI_RAZONAMIENTO") or "MINIMAL").upper()
-SEGUNDOS_TIMEOUT_IA = int(os.getenv("SEGUNDOS_TIMEOUT_IA", "40"))
+SEGUNDOS_TIMEOUT_IA = int(os.getenv("SEGUNDOS_TIMEOUT_IA", "20"))   # espera máxima por cada intento
+SEGUNDOS_TOTAL_IA = int(os.getenv("SEGUNDOS_TOTAL_IA", "60"))       # espera máxima sumando reintentos y respaldos
 GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.8"))
 
 # --- Base de datos ---

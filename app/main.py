@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import auth, bot, config, panel, whatsapp
@@ -76,6 +76,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Admisiones por WhatsApp", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.include_router(panel.router)
 app.mount("/static", StaticFiles(directory=WEB / "static"), name="static")
+
+
+_ICONO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" '
+          'fill="#4b1d6e"/><path d="M18 20h28a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H30l-10 8v-8h-2a6 6 0 0 1-6-6V26a6 6 0 0 1 '
+          '6-6z" fill="#fff"/></svg>')
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return Response(_ICONO, media_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/salud")

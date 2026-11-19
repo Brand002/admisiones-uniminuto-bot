@@ -144,17 +144,25 @@ def _a_contents(historial: list[dict], partes_nuevas: list[types.Part]) -> list[
     return contents
 
 
-# Modelos de respaldo: si el configurado no existe o se queda sin cuota, se prueba el siguiente.
-MODELOS_RESPALDO = ["gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
-estado = {"modelo_activo": None, "ultimo_error": ""}
+# Modelos de respaldo: si el configurado no existe, está saturado o sin cuota, se prueba el siguiente.
+MODELOS_RESPALDO = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+MINUTOS_VOLVER_AL_PRINCIPAL = 10   # tras usar un respaldo, se reintenta el modelo principal pasado este tiempo
+estado = {"modelo_activo": None, "ultimo_error": "", "no_disponibles": set(), "volver_al_principal": 0.0}
+
+_TRANSITORIOS = ("503", "UNAVAILABLE", "overloaded", "504", "DEADLINE", "500", "INTERNAL", "Server disconnected")
+_SIN_CUOTA = ("429", "RESOURCE_EXHAUSTED", "quota")
+_CLAVE_MALA = ("API key", "API_KEY", "PERMISSION_DENIED", "UNAUTHENTICATED")
 
 
 def _modelos() -> list[str]:
     lista = []
-    for m in [estado["modelo_activo"], config.GEMINI_MODEL, *MODELOS_RESPALDO]:
-        if m and m not in lista:
+    activo = estado["modelo_activo"]
+    if activo and time.monotonic() < estado["volver_al_principal"]:
+        lista.append(activo)
+    for m in [config.GEMINI_MODEL, *MODELOS_RESPALDO]:
+        if m and m not in lista and m not in estado["no_disponibles"]:
             lista.append(m)
-    return lista
+    return lista or [config.GEMINI_MODEL]
 
 
 def _con_razonamiento_minimo(cfg):
@@ -167,6 +175,56 @@ def _con_razonamiento_minimo(cfg):
         return cfg
 
 
+def _exito(modelo: str) -> None:
+    if modelo != estado["modelo_activo"]:
+        log.info("Usando el modelo %s", modelo)
+        principal = _modelos_principal()
+        estado["volver_al_principal"] = (0.0 if modelo == principal
+                                         else time.monotonic() + MINUTOS_VOLVER_AL_PRINCIPAL * 60)
+    estado["modelo_activo"], estado["ultimo_error"] = modelo, ""
+
+
+def _modelos_principal() -> str:
+    return next((m for m in [config.GEMINI_MODEL, *MODELOS_RESPALDO] if m not in estado["no_disponibles"]),
+                config.GEMINI_MODEL)
+
+
+async def _con_respaldo(ejecutar):
+    """Prueba los modelos en orden. Si Google está saturado (503/504) reintenta una vez el mismo modelo;
+    si no existe, no tiene cuota o no responde a tiempo, pasa al siguiente."""
+    errores = []
+    limite = time.monotonic() + config.SEGUNDOS_TOTAL_IA
+    for modelo in _modelos():
+        for intento in range(2):
+            if time.monotonic() > limite:
+                break
+            try:
+                resultado = await ejecutar(modelo)
+                _exito(modelo)
+                return resultado
+            except asyncio.TimeoutError:
+                msg, reintentar = f"Google no respondió en {config.SEGUNDOS_TIMEOUT_IA} s", False
+            except Exception as e:
+                msg = str(e) or e.__class__.__name__
+                if any(x in msg for x in _CLAVE_MALA):
+                    errores.append(f"{modelo}: {msg[:300]}")
+                    estado["ultimo_error"] = " | ".join(errores)
+                    raise RuntimeError(estado["ultimo_error"])   # otro modelo no lo arregla
+                if "404" in msg or "NOT_FOUND" in msg:
+                    estado["no_disponibles"].add(modelo)
+                reintentar = intento == 0 and any(x in msg for x in _TRANSITORIOS)
+            errores.append(f"{modelo}: {msg[:300]}")
+            log.warning("Falló el modelo %s: %s", modelo, msg[:300])
+            if reintentar:
+                await asyncio.sleep(1.5)
+                continue
+            break
+    if time.monotonic() > limite:
+        errores.append(f"Se agotó el tiempo total ({config.SEGUNDOS_TOTAL_IA} s); revisa internet, antivirus o firewall")
+    estado["ultimo_error"] = " | ".join(errores)
+    raise RuntimeError(estado["ultimo_error"])
+
+
 async def _llamar(modelo, contents, cfg):
     return await asyncio.wait_for(
         cliente().aio.models.generate_content(model=modelo, contents=contents, config=cfg),
@@ -174,36 +232,21 @@ async def _llamar(modelo, contents, cfg):
 
 
 async def _generar(contents, cfg):
-    errores = []
     rapido = _con_razonamiento_minimo(cfg)
-    for modelo in _modelos():
+
+    async def ejecutar(modelo):
+        inicio = time.monotonic()
         try:
-            inicio = time.monotonic()
-            try:
-                r = await _llamar(modelo, contents, rapido)
-            except Exception as e:
-                if rapido is not cfg and "think" in str(e).lower():
-                    r = await _llamar(modelo, contents, cfg)   # el modelo no acepta ese ajuste
-                else:
-                    raise
-            log.info("Respuesta de Gemini (%s) en %.1f s", modelo, time.monotonic() - inicio)
-            if modelo != estado["modelo_activo"]:
-                log.info("Usando el modelo %s", modelo)
-            estado["modelo_activo"], estado["ultimo_error"] = modelo, ""
-            return r
-        except asyncio.TimeoutError:
-            msg = f"Google no respondió en {config.SEGUNDOS_TIMEOUT_IA} s (revisa internet, antivirus o firewall)"
-            errores.append(f"{modelo}: {msg}")
-            log.warning("Falló el modelo %s: %s", modelo, msg)
-            break   # si no hay conexión, probar otros modelos solo alarga la espera
+            r = await _llamar(modelo, contents, rapido)
         except Exception as e:
-            msg = str(e) or e.__class__.__name__
-            errores.append(f"{modelo}: {msg[:300]}")
-            log.warning("Falló el modelo %s: %s", modelo, msg[:300])
-            if any(x in msg for x in ("API key", "API_KEY", "PERMISSION_DENIED", "UNAUTHENTICATED")):
-                break   # la clave es el problema: otro modelo no lo arregla
-    estado["ultimo_error"] = " | ".join(errores)
-    raise RuntimeError(estado["ultimo_error"])
+            if rapido is not cfg and "think" in str(e).lower():
+                r = await _llamar(modelo, contents, cfg)   # el modelo no acepta ese ajuste
+            else:
+                raise
+        log.info("Respuesta de Gemini (%s) en %.1f s", modelo, time.monotonic() - inicio)
+        return r
+
+    return await _con_respaldo(ejecutar)
 
 
 # --- Respuesta "en vivo": cada mensaje corto sale apenas la IA lo termina de escribir ---
@@ -228,53 +271,42 @@ async def _flujo(modelo, contents, cfg):
 
 async def _generar_en_partes(contents, cfg, al_parte) -> tuple[str, str, int]:
     """Devuelve (texto completo, lo que falta por enviar, partes ya enviadas)."""
-    errores = []
     rapido = _con_razonamiento_minimo(cfg)
-    for modelo in _modelos():
-        opciones = [rapido, cfg] if rapido is not cfg else [cfg]
-        for usar in opciones:
-            texto, pendiente, enviadas = "", "", 0
-            inicio = time.monotonic()
-            try:
-                async for trozo in _flujo(modelo, contents, usar):
-                    texto += trozo
-                    pendiente += trozo
-                    while enviadas < MAX_PARTES - 1:
-                        m = _SEPARADOR.search(pendiente)
-                        if not m:
-                            break
-                        parte, pendiente = pendiente[:m.start()], pendiente[m.end():]
-                        limpio = extraer_marca(parte)[0]
-                        if limpio:
-                            await al_parte(limpio)
-                            enviadas += 1
-                log.info("Respuesta de Gemini (%s) en %.1f s", modelo, time.monotonic() - inicio)
-                estado["modelo_activo"], estado["ultimo_error"] = modelo, ""
-                return texto, pendiente, enviadas
-            except asyncio.TimeoutError:
-                msg = f"Google no respondió en {config.SEGUNDOS_TIMEOUT_IA} s (revisa internet, antivirus o firewall)"
-                if enviadas:
-                    log.warning("Se cortó la respuesta de %s: %s", modelo, msg)
-                    return texto, "", enviadas
-                errores.append(f"{modelo}: {msg}")
-                estado["ultimo_error"] = " | ".join(errores)
-                raise RuntimeError(estado["ultimo_error"])
-            except Exception as e:
-                msg = str(e) or e.__class__.__name__
-                if enviadas:   # ya salió parte de la respuesta: no empezar de nuevo
-                    log.warning("Se cortó la respuesta de %s: %s", modelo, msg[:300])
-                    return texto, "", enviadas
-                if usar is rapido and rapido is not cfg and "think" in msg.lower():
-                    continue   # el modelo no acepta ese ajuste: reintentar sin él
-                errores.append(f"{modelo}: {msg[:300]}")
-                log.warning("Falló el modelo %s: %s", modelo, msg[:300])
-                if any(x in msg for x in ("API key", "API_KEY", "PERMISSION_DENIED", "UNAUTHENTICATED")):
-                    estado["ultimo_error"] = " | ".join(errores)
-                    raise RuntimeError(estado["ultimo_error"])
-                break
-    estado["ultimo_error"] = " | ".join(errores)
-    raise RuntimeError(estado["ultimo_error"])
 
+    async def una_vez(modelo, usar):
+        texto, pendiente, enviadas = "", "", 0
+        inicio = time.monotonic()
+        try:
+            async for trozo in _flujo(modelo, contents, usar):
+                texto += trozo
+                pendiente += trozo
+                while enviadas < MAX_PARTES - 1:
+                    m = _SEPARADOR.search(pendiente)
+                    if not m:
+                        break
+                    parte, pendiente = pendiente[:m.start()], pendiente[m.end():]
+                    limpio = extraer_marca(parte)[0]
+                    if limpio:
+                        await al_parte(limpio)
+                        enviadas += 1
+        except Exception as e:
+            if not enviadas:
+                raise
+            # ya salió parte de la respuesta: no empezar de nuevo, se queda con lo enviado
+            log.warning("Se cortó la respuesta de %s: %s", modelo, str(e)[:300] or e.__class__.__name__)
+            return texto, "", enviadas
+        log.info("Respuesta de Gemini (%s) en %.1f s", modelo, time.monotonic() - inicio)
+        return texto, pendiente, enviadas
+
+    async def ejecutar(modelo):
+        try:
+            return await una_vez(modelo, rapido)
+        except Exception as e:
+            if rapido is not cfg and "think" in str(e).lower():
+                return await una_vez(modelo, cfg)   # el modelo no acepta ese ajuste
+            raise
+
+    return await _con_respaldo(ejecutar)
 
 async def responder(historial: list[dict], conocimiento: str, hay_asesores: bool, ya_solicitado: bool,
                     texto: str | None = None, audio: bytes | None = None,
