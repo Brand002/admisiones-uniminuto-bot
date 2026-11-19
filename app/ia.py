@@ -72,7 +72,7 @@ EJEMPLOS DEL TONO (no copies los datos de aquí, usa siempre la información de 
 Persona: buenas, cuanto vale sistemas?
 Tú: Hola! Ingeniería de Sistemas es presencial, en la noche de 6 a 10 pm
 ---
-El semestre 2026 te queda en *$3.146.400* gracias al subsidio que tiene la sede de Girardot 🙌
+El semestre 2026 te queda en *$3.374.400* con el subsidio de la sede de Girardot (ya incluye el carné) 🙌
 ---
 ¿Ya terminaste el bachillerato o estás en once?
 

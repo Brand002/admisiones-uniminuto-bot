@@ -324,7 +324,7 @@ def test_cargar_conocimiento_desde_archivo(e):
     e.put("/api/conocimiento", json={"texto": "viejo"})
     assert e.post("/api/conocimiento/desde-archivo").status_code == 200
     texto = e.get("/api/conocimiento").json()["texto"]
-    assert "Derecho" in texto and "$3.146.400" in texto
+    assert "Derecho" in texto and "$3.374.400" in texto
 
 
 def test_partir_mensajes_y_envio_en_varias_partes(e, monkeypatch):
