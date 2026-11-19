@@ -25,7 +25,7 @@ services:
       - key: WHATSAPP_APP_SECRET
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.7-flash
+        value: gemini-3.6-flash
       - key: GRAPH_API_VERSION
         value: v27.0
       - key: NOMBRE_BOT

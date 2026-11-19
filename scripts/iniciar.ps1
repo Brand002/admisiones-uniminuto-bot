@@ -70,7 +70,7 @@ function Configurar {
     if (-not $h['WHATSAPP_VERIFY_TOKEN']) { $h['WHATSAPP_VERIFY_TOKEN'] = 'verif-' + (Aleatorio 12) }
     if (-not $h['NOMBRE_BOT']) { $h['NOMBRE_BOT'] = 'Sofía' }
     if (-not $h['NOMBRE_INSTITUCION']) { $h['NOMBRE_INSTITUCION'] = 'UNIMINUTO Girardot' }
-    if (-not $h['GEMINI_MODEL']) { $h['GEMINI_MODEL'] = 'gemini-3.7-flash' }
+    if (-not $h['GEMINI_MODEL'] -or $h['GEMINI_MODEL'] -eq 'gemini-3.7-flash') { $h['GEMINI_MODEL'] = 'gemini-3.6-flash' }
     $h['MINUTOS_KEEPALIVE'] = '0'
     if (-not $h.ContainsKey('DATABASE_URL')) { $h['DATABASE_URL'] = '' }
     GuardarEnv $h

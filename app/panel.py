@@ -314,6 +314,12 @@ class TextoConocimiento(BaseModel):
     texto: str = Field(max_length=200_000)
 
 
+@router.get("/diagnostico-ia")
+async def diagnostico_ia(_: Asesor = Depends(auth.asesor_actual)):
+    from app import ia
+    return await ia.diagnostico()
+
+
 @router.get("/conocimiento")
 def ver_conocimiento(_: Asesor = Depends(auth.asesor_actual)):
     with SessionLocal() as s:

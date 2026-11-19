@@ -266,3 +266,54 @@ def test_respaldo_sqlite():
     from pathlib import Path
     ruta = main.respaldar_ahora()
     assert ruta and Path(ruta).exists()
+
+
+def test_modelo_de_respaldo(monkeypatch):
+    """Si el modelo configurado no existe, prueba el siguiente y lo recuerda."""
+    import asyncio
+    from app import ia as ia_mod
+    llamados = []
+
+    class Resp:
+        text = "¡Hola! ¿Qué te gustaría estudiar?"
+
+    class Modelos:
+        async def generate_content(self, model, contents, config):
+            llamados.append(model)
+            if model == "modelo-que-no-existe":
+                raise Exception("404 NOT_FOUND models/modelo-que-no-existe is not found")
+            return Resp()
+
+    class Cliente:
+        class aio:
+            models = Modelos()
+
+    monkeypatch.setattr(ia_mod, "cliente", lambda: Cliente())
+    monkeypatch.setattr(config, "GEMINI_MODEL", "modelo-que-no-existe")
+    ia_mod.estado.update(modelo_activo=None, ultimo_error="")
+    r = asyncio.run(ia_mod.responder([], "info", False, False, "hola"))
+    assert r.texto.startswith("¡Hola!") and not r.escalar and not r.error
+    assert llamados == ["modelo-que-no-existe", "gemini-3.6-flash"]
+    asyncio.run(ia_mod.responder([], "info", False, False, "otra"))
+    assert llamados[-1] == "gemini-3.6-flash"          # ya no reintenta el malo
+
+
+def test_clave_invalida_no_prueba_otros_modelos(monkeypatch):
+    import asyncio
+    from app import ia as ia_mod
+    llamados = []
+
+    class Modelos:
+        async def generate_content(self, model, contents, config):
+            llamados.append(model)
+            raise Exception("400 INVALID_ARGUMENT API key not valid")
+
+    class Cliente:
+        class aio:
+            models = Modelos()
+
+    monkeypatch.setattr(ia_mod, "cliente", lambda: Cliente())
+    ia_mod.estado.update(modelo_activo=None, ultimo_error="")
+    d = asyncio.run(ia_mod.diagnostico()) if config.GEMINI_API_KEY else None
+    r = asyncio.run(ia_mod.responder([], "info", False, False, "hola"))
+    assert r.error and len(llamados) <= 2 and "API key" in ia_mod.estado["ultimo_error"]

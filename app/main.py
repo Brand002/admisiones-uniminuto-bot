@@ -80,7 +80,9 @@ app.mount("/static", StaticFiles(directory=WEB / "static"), name="static")
 
 @app.get("/salud")
 async def salud():
-    return {"estado": "ok", "bot": config.NOMBRE_BOT, "modelo": config.GEMINI_MODEL}
+    from app import ia
+    return {"estado": "ok", "bot": config.NOMBRE_BOT, "modelo": ia.estado["modelo_activo"] or config.GEMINI_MODEL,
+            "ia": "error" if ia.estado["ultimo_error"] else "ok"}
 
 
 # ---------- páginas del panel ----------

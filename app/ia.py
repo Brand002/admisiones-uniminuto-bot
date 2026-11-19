@@ -62,8 +62,13 @@ QUÉ HACES
 - Si muestra interés real, pide con naturalidad su nombre y el programa que le interesa, y comparte el enlace de inscripción.
 
 CUÁNDO PASAR A UN ASESOR HUMANO
-Pásalo cuando: la persona pide hablar con una persona; está molesta o insatisfecha; quiere inscribirse o pagar y necesita acompañamiento; \
-pregunta por homologaciones, casos personales, descuentos especiales o algo que NO está en la información; o tras dos intentos no logras resolver.
+Tu trabajo principal es conversar y resolver tú misma. Solo pasa a un asesor cuando:
+- la persona pide expresamente hablar con una persona o asesor;
+- está molesta, insatisfecha o reclama algo;
+- pregunta algo que NO está en la información de abajo (fechas que no aparecen, homologaciones, casos personales, descuentos especiales);
+- ya le diste el enlace y los pasos de inscripción y aun así pide ayuda personal para inscribirse o pagar;
+- después de dos intentos no logras resolver su duda.
+NO pases a un asesor por saludos, preguntas generales, programas, precios, requisitos o financiación que sí están en la información.
 Para pasarlo, responde normal y agrega AL FINAL, en una línea aparte, exactamente: [[ASESOR: motivo breve]]
 Esa marca la lee el sistema, la persona no la ve. No la uses para preguntas que sí puedes responder.
 Estado de asesores: {estado}
@@ -105,6 +110,38 @@ def _a_contents(historial: list[dict], partes_nuevas: list[types.Part]) -> list[
     return contents
 
 
+# Modelos de respaldo: si el configurado no existe o se queda sin cuota, se prueba el siguiente.
+MODELOS_RESPALDO = ["gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+estado = {"modelo_activo": None, "ultimo_error": ""}
+
+
+def _modelos() -> list[str]:
+    lista = []
+    for m in [estado["modelo_activo"], config.GEMINI_MODEL, *MODELOS_RESPALDO]:
+        if m and m not in lista:
+            lista.append(m)
+    return lista
+
+
+async def _generar(contents, cfg):
+    errores = []
+    for modelo in _modelos():
+        try:
+            r = await cliente().aio.models.generate_content(model=modelo, contents=contents, config=cfg)
+            if modelo != estado["modelo_activo"]:
+                log.info("Usando el modelo %s", modelo)
+            estado["modelo_activo"], estado["ultimo_error"] = modelo, ""
+            return r
+        except Exception as e:
+            msg = str(e)
+            errores.append(f"{modelo}: {msg[:300]}")
+            log.warning("Falló el modelo %s: %s", modelo, msg[:300])
+            if any(x in msg for x in ("API key", "API_KEY", "PERMISSION_DENIED", "UNAUTHENTICATED")):
+                break   # la clave es el problema: otro modelo no lo arregla
+    estado["ultimo_error"] = " | ".join(errores)
+    raise RuntimeError(estado["ultimo_error"])
+
+
 async def responder(historial: list[dict], conocimiento: str, hay_asesores: bool, ya_solicitado: bool,
                     texto: str | None = None, audio: bytes | None = None,
                     audio_mime: str = "audio/ogg") -> Respuesta:
@@ -113,34 +150,39 @@ async def responder(historial: list[dict], conocimiento: str, hay_asesores: bool
         partes.append(types.Part.from_bytes(data=audio, mime_type=audio_mime))
     partes.append(types.Part.from_text(text=texto or "(La persona envió un audio)"))
     try:
-        r = await cliente().aio.models.generate_content(
-            model=config.GEMINI_MODEL,
-            contents=_a_contents(historial, partes),
-            config=types.GenerateContentConfig(
-                system_instruction=instrucciones_sistema(conocimiento, hay_asesores, ya_solicitado),
-                temperature=config.GEMINI_TEMPERATURE,
-                max_output_tokens=900,
-            ),
-        )
+        r = await _generar(_a_contents(historial, partes), types.GenerateContentConfig(
+            system_instruction=instrucciones_sistema(conocimiento, hay_asesores, ya_solicitado),
+            temperature=config.GEMINI_TEMPERATURE,
+            max_output_tokens=8192,   # holgado: los modelos que "piensan" gastan tokens antes de responder
+        ))
         limpio, escalar, motivo = extraer_marca(r.text or "")
         if not limpio:
+            log.error("La IA devolvió una respuesta vacía")
             return Respuesta(MENSAJE_ERROR, True, "La IA no generó respuesta", error=True)
         return Respuesta(limpio, escalar, motivo)
     except Exception as e:
-        log.exception("Error de Gemini: %s", e)
+        log.error("Error de Gemini: %s", e)
         return Respuesta(MENSAJE_ERROR, True, "Error de la IA al responder", error=True)
 
 
 async def transcribir(audio: bytes, mime: str) -> str:
     try:
-        r = await cliente().aio.models.generate_content(
-            model=config.GEMINI_MODEL,
-            contents=[types.Content(role="user", parts=[
-                types.Part.from_bytes(data=audio, mime_type=mime),
-                types.Part.from_text(text="Transcribe este audio en español, sin comentarios."),
-            ])],
-            config=types.GenerateContentConfig(temperature=0, max_output_tokens=500),
-        )
+        r = await _generar([types.Content(role="user", parts=[
+            types.Part.from_bytes(data=audio, mime_type=mime),
+            types.Part.from_text(text="Transcribe este audio en español, sin comentarios."),
+        ])], types.GenerateContentConfig(temperature=0, max_output_tokens=4096))
         return f"🎤 {(r.text or '').strip()}"
     except Exception:
         return "🎤 (audio sin transcribir)"
+
+
+async def diagnostico() -> dict:
+    """Prueba rápida de la conexión con Gemini, para el panel."""
+    if not config.GEMINI_API_KEY:
+        return {"ok": False, "error": "No hay GEMINI_API_KEY configurada (CONFIGURAR_CLAVES.bat)."}
+    try:
+        r = await _generar([types.Content(role="user", parts=[types.Part.from_text(
+            text="Responde solo: funcionando")])], types.GenerateContentConfig(temperature=0, max_output_tokens=1024))
+        return {"ok": True, "modelo": estado["modelo_activo"], "respuesta": (r.text or "").strip()[:100]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:1500]}

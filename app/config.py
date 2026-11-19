@@ -18,7 +18,7 @@ GRAPH_API_VERSION = os.getenv("GRAPH_API_VERSION") or "v27.0"
 
 # --- Gemini ---
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-3.7-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
 GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.6"))
 
 # --- Base de datos ---

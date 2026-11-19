@@ -302,6 +302,15 @@ $('#guardar-conocimiento').addEventListener('click', async () => {
   catch (e) { toast(e.message); }
 });
 
+$('#probar-ia').addEventListener('click', async () => {
+  const el = $('#resultado-ia'); el.className = 'aviso ok'; el.textContent = 'Probando…';
+  try {
+    const r = await api('/api/diagnostico-ia');
+    if (r.ok) { el.className = 'aviso ok'; el.textContent = `✓ La IA funciona (modelo ${r.modelo}). Respuesta: "${r.respuesta}"`; }
+    else { el.className = 'aviso error'; el.textContent = '✗ La IA no responde: ' + r.error; }
+  } catch (e) { el.className = 'aviso error'; el.textContent = e.message; }
+});
+
 /* ---------- asesores ---------- */
 async function cargarAsesores() {
   $('#url-registro').textContent = location.origin + '/registro';
