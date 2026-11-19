@@ -129,6 +129,9 @@ function PrepararPython {
 }
 
 # ---------------------------------------------------------------- ngrok
+function ProbarNgrok($exe) {
+    try { & $exe version 2>$null | Out-Null; return ($LASTEXITCODE -eq 0) } catch { return $false }
+}
 function PrepararNgrok($cfg) {
     Titulo 'Tunel publico (ngrok)'
     $exe = Join-Path $Herramientas 'ngrok.exe'
@@ -154,7 +157,29 @@ function PrepararNgrok($cfg) {
             }
         }
     }
-    & $exe config add-authtoken $cfg['NGROK_AUTHTOKEN'] | Out-Null
+    if (-not (ProbarNgrok $exe)) {
+        # Windows o el antivirus no dejan ejecutar ngrok.exe descargado en esta carpeta: probar la version instalada con winget
+        Aviso 'Windows no dejo ejecutar ngrok desde esta carpeta (Acceso denegado). Probando instalarlo con winget...'
+        winget install -e --id ngrok.ngrok --accept-package-agreements --accept-source-agreements | Out-Null
+        RefrescarPath
+        $global = Get-Command ngrok -ErrorAction SilentlyContinue
+        if ($global -and (ProbarNgrok $global.Source)) { $exe = $global.Source }
+        else {
+            Write-Host ''
+            Write-Host '  [X] El antivirus o una politica de Windows esta bloqueando ngrok.exe (Acceso denegado).' -ForegroundColor Red
+            Write-Host '      Que hacer:' -ForegroundColor Yellow
+            Write-Host '      1. Abre Seguridad de Windows > Proteccion antivirus y contra amenazas > Historial de proteccion.'
+            Write-Host '         Si aparece ngrok bloqueado o en cuarentena: Acciones > Permitir en el dispositivo.'
+            Write-Host '      2. En Seguridad de Windows agrega una exclusion para esta carpeta:'
+            Write-Host "         $Raiz"
+            Write-Host '      3. Si el PC es de la universidad y el antivirus lo administra TI, pideles permitir:'
+            Write-Host "         $exe  y los dominios *.ngrok.com, *.ngrok-free.dev"
+            Write-Host '      4. Mueve la carpeta del bot fuera de Descargas, por ejemplo a C:\BotAdmisiones, y vuelve a abrir INICIAR_BOT.bat.'
+            Write-Host ''
+            exit 1
+        }
+    }
+    & $exe config add-authtoken $cfg['NGROK_AUTHTOKEN'] 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { Fallo 'El authtoken de ngrok no es valido. Ejecuta CONFIGURAR_CLAVES.bat y pegalo de nuevo.' }
     Ok 'ngrok listo'
     return $exe
