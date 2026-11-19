@@ -313,20 +313,39 @@ async function cargarAsesores() {
     if (a.estado === 'activo' && !yo) b.push(`<button class="btn peligro" data-id="${a.id}" data-c='{"estado":"inactivo"}'>Desactivar</button>`);
     if (a.estado === 'inactivo') b.push(`<button class="btn" data-id="${a.id}" data-c='{"estado":"activo"}'>Reactivar</button>`);
     if (a.estado === 'activo' && !yo) b.push(`<button class="btn" data-id="${a.id}" data-c='{"es_admin":${!a.es_admin}}'>${a.es_admin ? 'Quitar admin' : 'Hacer admin'}</button>`);
+    if (a.estado === 'activo' && !yo) b.push(`<button class="btn" data-reset="${a.id}">Restablecer clave</button>`);
     return `<tr><td><b>${esc(a.nombre)}</b>${yo ? ' (tú)' : ''}${a.en_turno ? ' <span class="badge humano">En turno</span>' : ''}</td>
       <td>${esc(a.email)}</td><td>${etiquetas[a.estado]}</td><td>${a.es_admin ? 'Administrador' : 'Asesor'}</td>
       <td style="text-align:right;white-space:nowrap">${b.join(' ')}</td></tr>`;
   }).join('');
-  $$('#tabla-asesores button').forEach((btn) => btn.addEventListener('click', async () => {
+  $$('#tabla-asesores button[data-reset]').forEach((btn) => btn.addEventListener('click', async () => {
+    try {
+      const r = await post(`/api/asesores/${btn.dataset.reset}/restablecer`);
+      const av = $('#aviso-clave');
+      av.textContent = `Contraseña temporal de ${r.nombre}: ${r.temporal} — dásela en persona; puede cambiarla en "Mi cuenta".`;
+      av.style.display = 'block';
+    } catch (e) { toast(e.message); }
+  }));
+  $$('#tabla-asesores button[data-c]').forEach((btn) => btn.addEventListener('click', async () => {
     try { await post('/api/asesores/' + btn.dataset.id, JSON.parse(btn.dataset.c)); } catch (e) { toast(e.message); }
     cargarAsesores();
   }));
 }
 
+/* ---------- mi cuenta ---------- */
+$('#form-clave').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await post('/api/mi-clave', { actual: $('#clave-actual').value, nueva: $('#clave-nueva').value });
+    e.target.reset(); toast('Contraseña actualizada.');
+  } catch (err) { toast(err.message.includes('Error 422') ? 'La nueva contraseña debe tener al menos 8 caracteres.' : err.message); }
+});
+
 /* ---------- arranque ---------- */
 (async function iniciar() {
   estado.yo = await api('/api/yo');
   $('#yo-nombre').textContent = estado.yo.nombre;
+  $('#cuenta-datos').textContent = `${estado.yo.nombre} · ${estado.yo.email} · ${estado.yo.es_admin ? 'Administrador' : 'Asesor'}`;
   $('#tab-asesores').hidden = !estado.yo.es_admin;
   pintarTurno();
   await cargarBandeja();

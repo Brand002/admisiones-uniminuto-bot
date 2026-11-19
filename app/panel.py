@@ -281,6 +281,35 @@ def cambiar_asesor(aid: int, datos: CambioAsesor, admin: Asesor = Depends(auth.s
         return _asesor_json(x)
 
 
+@router.post("/asesores/{aid}/restablecer")
+def restablecer_clave(aid: int, admin: Asesor = Depends(auth.solo_admin)):
+    """Genera una contraseña temporal para un asesor que olvidó la suya."""
+    temporal = "-".join(secrets.token_hex(2) for _ in range(3))
+    with SessionLocal() as s:
+        x = s.get(Asesor, aid)
+        if not x:
+            raise HTTPException(404, "Asesor no encontrado")
+        x.password_hash = auth.hash_password(temporal)
+        s.commit()
+        return {"nombre": x.nombre, "temporal": temporal}
+
+
+class CambioClave(BaseModel):
+    actual: str
+    nueva: str = Field(min_length=8, max_length=72)
+
+
+@router.post("/mi-clave")
+def cambiar_mi_clave(datos: CambioClave, a: Asesor = Depends(auth.asesor_actual)):
+    with SessionLocal() as s:
+        yo_ = s.get(Asesor, a.id)
+        if not auth.verificar_password(datos.actual, yo_.password_hash):
+            raise HTTPException(400, "La contraseña actual no es correcta")
+        yo_.password_hash = auth.hash_password(datos.nueva)
+        s.commit()
+    return {"ok": True}
+
+
 class TextoConocimiento(BaseModel):
     texto: str = Field(max_length=200_000)
 

@@ -7,3 +7,4 @@ venv/
 *.db
 herramientas/
 *.whl
+respaldos/

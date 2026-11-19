@@ -28,6 +28,34 @@ async def mantener_despierto(http: httpx.AsyncClient) -> None:
             log.warning("Keep-alive falló: %s", e)
 
 
+def respaldar_ahora() -> str | None:
+    """Copia consistente de la base SQLite a respaldos/; conserva los últimos 14."""
+    import sqlite3
+    from datetime import datetime
+    if not config.DATABASE_URL.startswith("sqlite"):
+        return None
+    origen = config.DATABASE_URL.split("sqlite:///", 1)[1]
+    carpeta = config.BASE_DIR / "respaldos"
+    carpeta.mkdir(exist_ok=True)
+    destino = carpeta / f"respaldo-{datetime.now():%Y-%m-%d}.db"
+    with sqlite3.connect(origen) as src, sqlite3.connect(destino) as dst:
+        src.backup(dst)
+    for viejo in sorted(carpeta.glob("respaldo-*.db"))[:-14]:
+        viejo.unlink(missing_ok=True)
+    return str(destino)
+
+
+async def respaldos_diarios() -> None:
+    while True:
+        try:
+            ruta = await asyncio.to_thread(respaldar_ahora)
+            if ruta:
+                log.info("Respaldo guardado en %s", ruta)
+        except Exception as e:
+            log.warning("No se pudo hacer el respaldo: %s", e)
+        await asyncio.sleep(6 * 3600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     crear_tablas()
@@ -36,12 +64,12 @@ async def lifespan(app: FastAPI):
               if not getattr(config, n)]
     if faltan:
         log.warning("Faltan variables de entorno: %s", ", ".join(faltan))
-    tarea = None
+    tareas = [asyncio.create_task(respaldos_diarios())]
     if config.URL_PUBLICA and config.MINUTOS_KEEPALIVE > 0:
-        tarea = asyncio.create_task(mantener_despierto(app.state.http))
+        tareas.append(asyncio.create_task(mantener_despierto(app.state.http)))
     yield
-    if tarea:
-        tarea.cancel()
+    for t in tareas:
+        t.cancel()
     await app.state.http.aclose()
 
 

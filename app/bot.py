@@ -94,6 +94,16 @@ async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool)
         descargado = await whatsapp.descargar_media(http, e.media_id)
         texto = await ia.transcribir(*descargado) if descargado else "🎤 (no se pudo descargar el audio)"
 
+    # 2) Derecho a eliminar sus datos (lo promete la política de privacidad)
+    if texto and es_pedido_borrado(texto):
+        with SessionLocal() as s:
+            borrar_datos(s, e.telefono)
+            s.commit()
+        if not e.simulada:
+            await whatsapp.enviar_texto(http, e.telefono, TEXTO_DATOS_BORRADOS, e.linea_id or None)
+        log.info("Datos eliminados a pedido de %s***", e.telefono[:5])
+        return
+
     enviado = utc(e.enviado_en) or ahora()
     with SessionLocal() as s:
         conv = s.scalar(select(Conversacion).where(Conversacion.telefono == e.telefono,
@@ -178,6 +188,34 @@ async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool)
         if error:
             salida.error_envio = error
             s.commit()
+
+
+TEXTO_DATOS_BORRADOS = (
+    "Listo, eliminamos tu conversación y tus datos de nuestro sistema. "
+    "Si más adelante quieres información, puedes escribirnos de nuevo cuando quieras."
+)
+
+
+def _normalizar(t: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFD", t.lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return " ".join("".join(c if c.isalnum() else " " for c in t).split())
+
+
+def es_pedido_borrado(texto: str) -> bool:
+    t = _normalizar(texto)
+    return t in {"eliminar mis datos", "borrar mis datos", "elimina mis datos", "borra mis datos",
+                 "eliminar datos", "borrar datos"}
+
+
+def borrar_datos(s, telefono: str) -> int:
+    convs = s.scalars(select(Conversacion).where(Conversacion.telefono == telefono)).unique().all()
+    for c in convs:
+        for m in s.scalars(select(Mensaje).where(Mensaje.conversacion_id == c.id)).unique().all():
+            s.delete(m)
+        s.delete(c)
+    return len(convs)
 
 
 def desde_timestamp(ts: str | None) -> datetime | None:

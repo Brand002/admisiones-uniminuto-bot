@@ -15,7 +15,7 @@ Aspirante ─WhatsApp─▶ Meta ─webhook─▶ FastAPI (Render) ─▶ Gemini
    (Gemini, authtoken de ngrok y, cuando exista, el token de WhatsApp). Para cambiarlas después: **`CONFIGURAR_CLAVES.bat`**.
 2. Deja la ventana abierta. Muestra la dirección del panel para los asesores (`https://<dominio>.ngrok-free.dev`) y la URL del webhook para Meta.
 3. Mientras la ventana esté abierta, el PC no se suspende. Si se cae el internet, el túnel se reconecta solo.
-4. Los datos quedan en `local.db` dentro de la carpeta: haz copia de ese archivo de vez en cuando.
+4. Los datos quedan en `local.db` dentro de la carpeta. Cada 6 horas se guarda una copia automática en `respaldos/` (se conservan las últimas 14).
 5. Si el bot está apagado, WhatsApp reintenta entregar los mensajes hasta 7 días; al encenderlo, la IA responde con una disculpa por la demora.
 
 Dos líneas de WhatsApp: cada aspirante recibe respuesta por la misma línea a la que escribió, y en el panel se ve la línea de cada chat.
@@ -36,6 +36,8 @@ Dos líneas de WhatsApp: cada aspirante recibe respuesta por la misma línea a l
 - La **primera cuenta** que se registra es **administrador**.
 - Los demás asesores se registran en `/registro` y quedan **pendientes** hasta que un administrador los apruebe (pestaña *Asesores*).
 - Solo administradores editan la **Información del bot** y gestionan asesores.
+- Si un asesor olvida su contraseña, el administrador toca **Restablecer clave** y le da la temporal; cada quien la cambia en **Mi cuenta**.
+- Si un aspirante escribe **"eliminar mis datos"**, se borra su conversación (lo exige la política de privacidad en `/privacidad`).
 
 ### Panel (`https://TU-APP.onrender.com`)
 - **Chats:** bandeja en vivo con filtros (Todas, Necesitan asesor, Mis chats, Con asesor, Con IA) y búsqueda.

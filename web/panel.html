@@ -15,6 +15,7 @@
       <button class="tab" data-vista="prueba">Probar bot</button>
       <button class="tab" data-vista="conocimiento">Información del bot</button>
       <button class="tab" data-vista="asesores" id="tab-asesores" hidden>Asesores</button>
+      <button class="tab" data-vista="cuenta">Mi cuenta</button>
     </nav>
     <div class="espacio"></div>
     <button class="turno" id="turno" title="Activa esto cuando empieces tu turno para recibir alertas">
@@ -82,10 +83,24 @@
     <div class="pagina-inner">
       <h2>Asesores</h2>
       <p class="sub">Aprueba a los asesores que se registran en <b id="url-registro"></b> y desactiva a quienes ya no trabajen en admisiones.</p>
+      <div class="aviso ok" id="aviso-clave" style="display:none"></div>
       <div class="tarjeta"><table>
         <thead><tr><th>Nombre</th><th>Correo</th><th>Estado</th><th>Rol</th><th></th></tr></thead>
         <tbody id="tabla-asesores"></tbody>
       </table></div>
+    </div>
+  </section>
+
+  <!-- MI CUENTA -->
+  <section class="vista pagina" id="vista-cuenta">
+    <div class="pagina-inner" style="max-width:460px">
+      <h2>Mi cuenta</h2>
+      <p class="sub" id="cuenta-datos"></p>
+      <form class="tarjeta" id="form-clave">
+        <div class="campo"><label for="clave-actual">Contraseña actual</label><input id="clave-actual" type="password" autocomplete="current-password" required></div>
+        <div class="campo"><label for="clave-nueva">Nueva contraseña (mínimo 8 caracteres)</label><input id="clave-nueva" type="password" autocomplete="new-password" minlength="8" required></div>
+        <button class="btn primario">Cambiar contraseña</button>
+      </form>
     </div>
   </section>
 </div>

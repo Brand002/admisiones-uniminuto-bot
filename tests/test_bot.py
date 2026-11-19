@@ -233,3 +233,36 @@ def test_formato_y_division():
     assert whatsapp.formatear_para_whatsapp("**Hola**\n## Título\n- uno") == "*Hola*\n*Título*\n• uno"
     partes = whatsapp.dividir(("a" * 3000 + "\n\n") * 3)
     assert len(partes) == 3 and all(len(p) <= 4000 for p in partes)
+
+
+# ---------- privacidad y cuentas ----------
+def test_eliminar_mis_datos(e):
+    crear_y_entrar(e)
+    e.post("/webhook", json=payload("hola", "d1"))
+    assert e.get("/api/bandeja").json()["conversaciones"]
+    n = len(e.llamadas)
+    e.post("/webhook", json=payload("Eliminar mis datos!", "d2"))
+    assert len(e.llamadas) == n                       # no pasa por la IA
+    assert "eliminamos" in e.enviados[-1][1]
+    assert e.get("/api/bandeja").json()["conversaciones"] == []
+
+
+def test_restablecer_y_cambiar_clave(e):
+    crear_y_entrar(e)
+    otro = TestClient(main.app)
+    otro.post("/api/registro", json={"nombre": "Beto", "email": "beto@uni.edu", "password": "clave1234"})
+    beto = next(a for a in e.get("/api/asesores").json() if a["email"] == "beto@uni.edu")
+    e.post(f"/api/asesores/{beto['id']}", json={"estado": "activo"})
+    temporal = e.post(f"/api/asesores/{beto['id']}/restablecer").json()["temporal"]
+    assert otro.post("/api/login", json={"email": "beto@uni.edu", "password": "clave1234"}).status_code == 400
+    assert otro.post("/api/login", json={"email": "beto@uni.edu", "password": temporal}).status_code == 200
+    assert otro.post("/api/mi-clave", json={"actual": "mala", "nueva": "nueva12345"}).status_code == 400
+    assert otro.post("/api/mi-clave", json={"actual": temporal, "nueva": "nueva12345"}).status_code == 200
+    assert TestClient(main.app).post("/api/login", json={"email": "beto@uni.edu",
+                                                         "password": "nueva12345"}).status_code == 200
+
+
+def test_respaldo_sqlite():
+    from pathlib import Path
+    ruta = main.respaldar_ahora()
+    assert ruta and Path(ruta).exists()
