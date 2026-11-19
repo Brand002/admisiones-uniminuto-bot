@@ -24,7 +24,7 @@ if GEMINI_MODEL == "gemini-3.7-flash":   # nombre equivocado de versiones anteri
 # Cuánto "piensa" la IA antes de responder: MINIMAL = lo más rápido (suficiente para admisiones)
 GEMINI_RAZONAMIENTO = (os.getenv("GEMINI_RAZONAMIENTO") or "MINIMAL").upper()
 SEGUNDOS_TIMEOUT_IA = int(os.getenv("SEGUNDOS_TIMEOUT_IA", "40"))
-GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.6"))
+GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.8"))
 
 # --- Base de datos ---
 # En Render: la "Internal/External Database URL" de Postgres. En local: SQLite.

@@ -170,24 +170,53 @@ async def _procesar(http: httpx.AsyncClient, e: Entrante, otros_esperando: bool)
                         f"en un solo mensaje.]")
         respuesta = await ia.responder(historial, conocimiento, hay_asesores, ya_solicitado, texto_ia)
 
-    # 4) Guardar respuesta y, si aplica, la solicitud de asesor
+    # 4) Registrar la solicitud de asesor (si aplica)
     with SessionLocal() as s:
         conv = s.get(Conversacion, conv_id)
         if conv.modo == "humano":   # un asesor lo tomó mientras la IA pensaba
             return
-        salida = Mensaje(conversacion_id=conv.id, origen="bot", texto=respuesta.texto)
-        s.add(salida)
         if respuesta.escalar and not conv.necesita_asesor:
             conv.necesita_asesor = True
             conv.motivo = respuesta.motivo
             conv.solicitado_en = ahora()
             registrar_sistema(s, conv, f"🔔 Se solicitó un asesor: {respuesta.motivo}")
-        conv.ultima_actividad = ahora()
         s.commit()
-        error = await enviar(http, conv, respuesta.texto)
-        if error:
-            salida.error_envio = error
+
+    # 5) Enviar la respuesta en varios mensajes cortos, con pausas de "escribiendo..." como una persona
+    partes = partir_mensajes(respuesta.texto)
+    for i, parte in enumerate(partes):
+        if i > 0:
+            if e.wa_id and not e.simulada:
+                await whatsapp.marcar_leido(http, e.wa_id, linea_id=e.linea_id or None)
+            await asyncio.sleep(pausa_escritura(parte))
+        with SessionLocal() as s:
+            conv = s.get(Conversacion, conv_id)
+            if conv.modo == "humano":   # un asesor tomó el chat en medio de la respuesta
+                return
+            salida = Mensaje(conversacion_id=conv.id, origen="bot", texto=parte)
+            s.add(salida)
+            conv.ultima_actividad = ahora()
             s.commit()
+            error = await enviar(http, conv, parte)
+            if error:
+                salida.error_envio = error
+                s.commit()
+
+
+def partir_mensajes(texto: str, maximo: int = 4) -> list[str]:
+    """La IA separa sus mensajes con una línea '---'. Se envían como mensajes de WhatsApp distintos."""
+    import re
+    partes = [p.strip() for p in re.split(r"^\s*-{3,}\s*$", texto, flags=re.M) if p.strip()]
+    if not partes:
+        return [texto.strip()]
+    if len(partes) > maximo:
+        partes = partes[:maximo - 1] + ["\n\n".join(partes[maximo - 1:])]
+    return partes
+
+
+def pausa_escritura(texto: str) -> float:
+    """Segundos de "escribiendo..." antes de un mensaje, según su largo (entre 1 y 3,5 s)."""
+    return min(3.5, 1.0 + len(texto) / 80)
 
 
 TEXTO_DATOS_BORRADOS = (

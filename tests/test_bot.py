@@ -325,3 +325,17 @@ def test_cargar_conocimiento_desde_archivo(e):
     assert e.post("/api/conocimiento/desde-archivo").status_code == 200
     texto = e.get("/api/conocimiento").json()["texto"]
     assert "Derecho" in texto and "$3.146.400" in texto
+
+
+def test_partir_mensajes_y_envio_en_varias_partes(e, monkeypatch):
+    from app import bot
+    assert bot.partir_mensajes("Hola!\n---\nEs nocturna\n --- \n¿Trabajas?") == ["Hola!", "Es nocturna", "¿Trabajas?"]
+    assert bot.partir_mensajes("solo uno") == ["solo uno"]
+    assert len(bot.partir_mensajes("\n---\n".join("abcdef"))) == 4
+    monkeypatch.setattr(bot, "pausa_escritura", lambda t: 0)
+
+    async def varias(historial, conocimiento, hay, ya, texto=None, **k):
+        return ia.Respuesta("Claro\n---\nEs en la noche\n---\n¿Te sirve?")
+    monkeypatch.setattr(ia, "responder", varias)
+    e.post("/webhook", json=payload("hola", "p1"))
+    assert [t for _, t in e.enviados] == ["Claro", "Es en la noche", "¿Te sirve?"]
