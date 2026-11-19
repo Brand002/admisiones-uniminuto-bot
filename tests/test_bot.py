@@ -317,3 +317,11 @@ def test_clave_invalida_no_prueba_otros_modelos(monkeypatch):
     d = asyncio.run(ia_mod.diagnostico()) if config.GEMINI_API_KEY else None
     r = asyncio.run(ia_mod.responder([], "info", False, False, "hola"))
     assert r.error and len(llamados) <= 2 and "API key" in ia_mod.estado["ultimo_error"]
+
+
+def test_cargar_conocimiento_desde_archivo(e):
+    crear_y_entrar(e)
+    e.put("/api/conocimiento", json={"texto": "viejo"})
+    assert e.post("/api/conocimiento/desde-archivo").status_code == 200
+    texto = e.get("/api/conocimiento").json()["texto"]
+    assert "Derecho" in texto and "$3.146.400" in texto

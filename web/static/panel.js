@@ -293,6 +293,7 @@ async function cargarConocimiento() {
   $('#conocimiento').value = d.texto;
   $('#conocimiento').readOnly = !estado.yo.es_admin;
   $('#guardar-conocimiento').hidden = !estado.yo.es_admin;
+  $('#cargar-archivo').hidden = !estado.yo.es_admin;
   $('#estado-conocimiento').textContent = (estado.yo.es_admin ? '' : 'Solo un administrador puede editar. ') +
     (d.actualizado ? 'Última actualización: ' + hora(d.actualizado) : '');
 }
@@ -309,6 +310,13 @@ $('#probar-ia').addEventListener('click', async () => {
     if (r.ok) { el.className = 'aviso ok'; el.textContent = `✓ La IA funciona (modelo ${r.modelo}). Respuesta: "${r.respuesta}"`; }
     else { el.className = 'aviso error'; el.textContent = '✗ La IA no responde: ' + r.error; }
   } catch (e) { el.className = 'aviso error'; el.textContent = e.message; }
+});
+
+$('#cargar-archivo').addEventListener('click', async () => {
+  if (!confirm('¿Reemplazar la información actual por la del archivo conocimiento/universidad.md?')) return;
+  try { const r = await post('/api/conocimiento/desde-archivo'); await cargarConocimiento();
+        toast(`Información cargada (${r.caracteres} caracteres). La IA ya la usa.`); }
+  catch (e) { toast(e.message); }
 });
 
 /* ---------- asesores ---------- */

@@ -327,6 +327,21 @@ def ver_conocimiento(_: Asesor = Depends(auth.asesor_actual)):
         return {"texto": a.valor if a else "", "actualizado": _iso(a.actualizado) if a else None}
 
 
+@router.post("/conocimiento/desde-archivo")
+def cargar_conocimiento_archivo(_: Asesor = Depends(auth.solo_admin)):
+    """Reemplaza la información del bot por la del archivo conocimiento/universidad.md de la carpeta."""
+    if not config.ARCHIVO_CONOCIMIENTO.exists():
+        raise HTTPException(404, "No se encontró conocimiento/universidad.md en la carpeta del bot")
+    texto = config.ARCHIVO_CONOCIMIENTO.read_text(encoding="utf-8")
+    with SessionLocal() as s:
+        a = s.get(Ajuste, "conocimiento") or Ajuste(clave="conocimiento", valor="")
+        a.valor = texto
+        a.actualizado = ahora()
+        s.merge(a)
+        s.commit()
+    return {"ok": True, "caracteres": len(texto)}
+
+
 @router.put("/conocimiento")
 def guardar_conocimiento(datos: TextoConocimiento, _: Asesor = Depends(auth.solo_admin)):
     with SessionLocal() as s:

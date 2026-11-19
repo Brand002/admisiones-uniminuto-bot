@@ -43,6 +43,8 @@ NOMBRE_INSTITUCION = os.getenv("NOMBRE_INSTITUCION") or "UNIMINUTO Girardot"
 MENSAJES_CONTEXTO = int(os.getenv("MENSAJES_CONTEXTO", "16"))       # mensajes previos que ve la IA
 HORAS_AUTO_DEVOLVER_BOT = float(os.getenv("HORAS_AUTO_DEVOLVER_BOT", "8"))  # si el asesor deja el chat abandonado
 HORARIO_ASESORES = os.getenv(
-    "HORARIO_ASESORES", "lunes a viernes de 8:00 a. m. a 6:00 p. m. y sábados de 8:00 a. m. a 12:00 m."
+    "HORARIO_ASESORES",
+    "lunes, martes y jueves de 8:00 a. m. a 6:00 p. m.; miércoles y viernes de 8:00 a. m. a 5:00 p. m. "
+    "(cerrado de 1:00 a 2:00 p. m.); sábados de 8:00 a. m. a 12:00 m."
 )
 ARCHIVO_CONOCIMIENTO = BASE_DIR / "conocimiento" / "universidad.md"
