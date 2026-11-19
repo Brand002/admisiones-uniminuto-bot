@@ -160,6 +160,18 @@ function PrepararNgrok($cfg) {
     return $exe
 }
 
+function TunelActivo {
+    try {
+        $r = Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 3
+        return (@($r.tunnels).Count -gt 0)
+    } catch { return $false }
+}
+function IniciarTunel($exe, $url) {
+    Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+    Start-Process $exe -ArgumentList @('http', "--url=$url", "$Puerto", '--log=stdout') -WindowStyle Hidden | Out-Null
+}
+
 # ---------------------------------------------------------------- evitar que el PC se suspenda
 Add-Type -Namespace Win32 -Name Energia -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
 function MantenerDespierto([bool]$si) {
@@ -193,10 +205,9 @@ if (Get-NetTCPConnection -LocalPort $Puerto -State Listen -ErrorAction SilentlyC
 Titulo 'Arrancando'
 MantenerDespierto $true
 $env:PYTHONIOENCODING = 'utf-8'
-$ngrok = $null
 $servidor = $null
 try {
-    $ngrok = Start-Process $ngrokExe -ArgumentList @('http', "--url=$url", "$Puerto", '--log=stdout') -WindowStyle Hidden -PassThru
+    IniciarTunel $ngrokExe $url
     $servidor = Start-Process $venvPy -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Puerto",
         '--proxy-headers', '--forwarded-allow-ips=*') -NoNewWindow -PassThru
     Start-Sleep -Seconds 5
@@ -218,6 +229,9 @@ try {
     Write-Host ''
     Start-Process $url
 
+    $caidas = 0
+    $inicioCaidas = Get-Date
+    $fallosTunel = 0
     while ($true) {
         Start-Sleep -Seconds 5
         if ($servidor.HasExited) {
@@ -230,15 +244,19 @@ try {
             $servidor = Start-Process $venvPy -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Puerto",
                 '--proxy-headers', '--forwarded-allow-ips=*') -NoNewWindow -PassThru
         }
-        if ($ngrok.HasExited) {
-            Aviso 'El tunel se cayo (puede ser el internet); reconectando...'
-            Start-Sleep -Seconds 5
-            $ngrok = Start-Process $ngrokExe -ArgumentList @('http', "--url=$url", "$Puerto", '--log=stdout') -WindowStyle Hidden -PassThru
-        }
+        if (-not (TunelActivo)) {
+            $fallosTunel += 1
+            if ($fallosTunel -ge 3) {
+                Aviso 'El tunel no responde (puede ser el internet); reconectando...'
+                IniciarTunel $ngrokExe $url
+                $fallosTunel = 0
+                Start-Sleep -Seconds 10
+            }
+        } else { $fallosTunel = 0 }
     }
 }
 finally {
-    if ($ngrok -and -not $ngrok.HasExited) { Stop-Process -Id $ngrok.Id -Force -ErrorAction SilentlyContinue }
+    Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     if ($servidor -and -not $servidor.HasExited) { Stop-Process -Id $servidor.Id -Force -ErrorAction SilentlyContinue }
     MantenerDespierto $false
     Write-Host ''
