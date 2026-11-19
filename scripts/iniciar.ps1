@@ -209,7 +209,7 @@ $servidor = $null
 try {
     IniciarTunel $ngrokExe $url
     $servidor = Start-Process $venvPy -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Puerto",
-        '--proxy-headers', '--forwarded-allow-ips=*') -NoNewWindow -PassThru
+        '--proxy-headers', '--forwarded-allow-ips=*', '--no-access-log') -NoNewWindow -PassThru
     Start-Sleep -Seconds 5
 
     Write-Host ''
@@ -242,7 +242,7 @@ try {
             if ($caidas -eq 1 -or ((Get-Date) - $inicioCaidas).TotalSeconds -ge 60) { $caidas = 1; $inicioCaidas = Get-Date }
             Aviso 'El servidor se detuvo; reiniciando...'
             $servidor = Start-Process $venvPy -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Puerto",
-                '--proxy-headers', '--forwarded-allow-ips=*') -NoNewWindow -PassThru
+                '--proxy-headers', '--forwarded-allow-ips=*', '--no-access-log') -NoNewWindow -PassThru
         }
         if (-not (TunelActivo)) {
             $fallosTunel += 1

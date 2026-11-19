@@ -1,4 +1,5 @@
 """Respuestas con Gemini + detección de cuándo hace falta un asesor humano."""
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -23,7 +24,9 @@ _cliente: genai.Client | None = None
 def cliente() -> genai.Client:
     global _cliente
     if _cliente is None:
-        _cliente = genai.Client(api_key=config.GEMINI_API_KEY)
+        # Tiempo máximo por llamada: si Google no responde, falla rápido en vez de quedarse "escribiendo..."
+        _cliente = genai.Client(api_key=config.GEMINI_API_KEY,
+                                http_options=types.HttpOptions(timeout=config.SEGUNDOS_TIMEOUT_IA * 1000))
     return _cliente
 
 
@@ -127,13 +130,21 @@ async def _generar(contents, cfg):
     errores = []
     for modelo in _modelos():
         try:
-            r = await cliente().aio.models.generate_content(model=modelo, contents=contents, config=cfg)
+            log.info("Consultando a Gemini (%s)...", modelo)
+            r = await asyncio.wait_for(
+                cliente().aio.models.generate_content(model=modelo, contents=contents, config=cfg),
+                timeout=config.SEGUNDOS_TIMEOUT_IA + 5)
             if modelo != estado["modelo_activo"]:
                 log.info("Usando el modelo %s", modelo)
             estado["modelo_activo"], estado["ultimo_error"] = modelo, ""
             return r
+        except asyncio.TimeoutError:
+            msg = f"Google no respondió en {config.SEGUNDOS_TIMEOUT_IA} s (revisa internet, antivirus o firewall)"
+            errores.append(f"{modelo}: {msg}")
+            log.warning("Falló el modelo %s: %s", modelo, msg)
+            break   # si no hay conexión, probar otros modelos solo alarga la espera
         except Exception as e:
-            msg = str(e)
+            msg = str(e) or e.__class__.__name__
             errores.append(f"{modelo}: {msg[:300]}")
             log.warning("Falló el modelo %s: %s", modelo, msg[:300])
             if any(x in msg for x in ("API key", "API_KEY", "PERMISSION_DENIED", "UNAUTHENTICATED")):
